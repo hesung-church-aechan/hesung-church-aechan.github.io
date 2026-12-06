@@ -134,6 +134,14 @@ td .vb .btn{display:block;margin:3px 0 3px auto}.show-s{display:none}.todo .am{m
 .management-live #mg-sign-canvas{display:block;width:100%;height:auto;touch-action:none;background:#fff;border:1px solid #bcb1cb;margin-bottom:10px}
 .management-live label,.management-live input{max-width:100%}
 </style>
+<style>
+#church-access[hidden],#church-request[hidden],#church-request-form[hidden],#church-access-open[hidden]{display:none!important}
+.access-row{border:1px solid #d5e4dd;border-radius:12px;padding:12px;margin:9px 0;overflow-wrap:anywhere}
+.access-form{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.access-form input,.access-form select{display:block;width:100%;border:1px solid #adccc0;border-radius:8px;padding:8px;min-height:40px;background:#fff;color:#1b3d33}
+.access-form label{display:block;flex:1 1 145px;min-width:0;font-size:.9rem}.access-form p{flex:1 0 100%}
+#church-access h2{font-size:1.1rem;margin:14px 0 5px}
+</style>
 </head>
 <body>
 <section id="secure-lock" aria-labelledby="secure-title">
@@ -150,6 +158,7 @@ td .vb .btn{display:block;margin:3px 0 3px auto}.show-s{display:none}.todo .am{m
 <button type="button" id="church-social-open" class="church-dept"><b>사회봉사부</b><small>애찬팀 식단·매입·결산</small></button>
 <button type="button" id="church-management-open" class="church-dept"><b>관리부</b><small>지출결의서·월별결산·통계</small></button>
 </div>
+<button type="button" id="church-access-open" class="church-secondary" hidden>권한 관리</button>
 <button type="button" id="church-home-logout" class="church-secondary">구글 로그아웃</button>
 </section>
 <section id="church-management" class="church-hub management-live" hidden aria-labelledby="church-management-title">
@@ -170,6 +179,24 @@ td .vb .btn{display:block;margin:3px 0 3px auto}.show-s{display:none}.todo .am{m
 <button class="btn" id="mg-sign-cancel" type="button">취소</button>
 <button class="btn primary" id="mg-sign-save" type="button">서명 저장</button></div>
 </dialog>
+</section>
+<section id="church-access" class="church-hub" hidden aria-labelledby="church-access-title">
+<h1 id="church-access-title" tabindex="-1">권한 관리</h1>
+<p>사회봉사부 애찬팀과 관리부 권한을 각각 선택하세요. 애찬팀장은 식단·매입·결의서를 작성할 수 있지만 결재 승인 권한은 없어요.</p>
+<div class="church-nav-row"><button type="button" class="church-secondary" id="church-access-back">혜성교회 홈</button><button type="button" class="church-secondary" id="church-access-refresh">새로고침</button></div>
+<p id="church-access-status" role="status"></p>
+<h2>승인 대기 · 권한 없음</h2><div id="church-access-requests"></div>
+<h2>등록된 계정</h2><div id="church-access-members"></div>
+</section>
+<section id="church-request" class="church-hub" hidden aria-labelledby="church-request-title">
+<h1 id="church-request-title" tabindex="-1">교회 앱 사용 신청</h1>
+<p id="church-request-account"></p><p id="church-request-status" role="status"></p>
+<form id="church-request-form" hidden class="access-form">
+<label>실명<input type="text" name="realName" required minlength="2" maxlength="40" autocomplete="name"></label>
+<p>입력한 이름과 구글 이메일은 권한을 확인하는 교회 앱 관리자에게만 표시돼요.</p>
+<button class="church-secondary church-action" type="submit">사용 신청</button>
+</form>
+<div class="church-nav-row"><button type="button" class="church-secondary" id="church-request-recheck">승인 상태 확인</button><button type="button" class="church-secondary" id="church-request-logout">구글 로그아웃</button></div>
 </section>
 <div id="legacy-shell" hidden aria-hidden="true">
 <div class="church-nav-row">
@@ -453,15 +480,15 @@ const secured=window.HesungSecure;
 if (!secured?.active() || !secured.initial) throw new Error('Google authentication required');
 let S=normalize(secured.initial);
 let ME=Object.assign({name:'',ids:[],rev:[]},store.get('aechan-me')||{});
-const V={role:'owner',profile:'owner',asMember:false,tab:null,ym:{},week:null,rec:null,dishMgr:false,recOpt:{dessert:false}};
+const V={role:secured.socialLead?'staff':'owner',profile:secured.socialLead?'google-'+secured.uid:'owner',asMember:false,tab:null,ym:{},week:null,rec:null,dishMgr:false,recOpt:{dessert:false}};
 const AK={appr:'부서부장',fin:'재무부장'};
 // Existing role permissions are unchanged. Individual profiles on this browser use a stable ID,
 // never the password, as the claimant/signature storage key.
 const PROFILE_KEY='aechan-admin-profiles-v1', WHO_KEY='aechan-claim-names-v1';
 const adminProfiles=()=>store.get(PROFILE_KEY)||{};
 const savedNames=()=>store.get(WHO_KEY)||{};
-const activeProfile=()=>V.role==='owner'?'owner':V.role==='staff'&&(V.profile==='staff-main'||V.profile==='staff-test'||Object.hasOwn(adminProfiles(),V.profile))?V.profile:null;
-const claimName=()=>String(savedNames()[activeProfile()]||'');
+const activeProfile=()=>V.role==='owner'?'owner':V.role==='staff'&&(V.profile==='staff-main'||V.profile==='staff-test'||(secured.socialLead&&V.profile==='google-'+secured.uid)||Object.hasOwn(adminProfiles(),V.profile))?V.profile:null;
+const claimName=()=>secured.linkedName||String(savedNames()[activeProfile()]||'');
 const claimData=d=>{const req=W(d).sg,c=S.settings.claim;return req?.reqAt?{...c,...(req.claim||{who:c.who||''})}:{...c,who:claimName()}};
 const builtInRole=v=>!v?null:OWNER_PIN&&v===OWNER_PIN?'owner':hash(v)===S.settings.pin||(TEST_PIN&&v===TEST_PIN)?'staff':(S.settings.apprPin&&hash(v)===S.settings.apprPin)||(TEST_APPR_PIN&&v===TEST_APPR_PIN)?'appr':(S.settings.finPin&&hash(v)===S.settings.finPin)||(TEST_FIN_PIN&&v===TEST_FIN_PIN)?'fin':null;
 const builtInStaffProfile=v=>hash(v)===S.settings.pin?'staff-main':'staff-test';
@@ -936,7 +963,7 @@ async function photoGet(id){
 async function saveReceiptSecure(d,id,record,photo){
   const day='aechan/weeks/'+d;
   const changes={[day+'/rc/'+id]:record,[day+'/sg']:null};
-  if(photo!==undefined)changes['aechan_photos/'+id]=photo;
+  if(photo!==undefined&&!(secured.socialLead&&photo===null))changes['aechan_photos/'+id]=photo;
   pending++;
   try {
     await secured.receiptUpdate(changes);
@@ -1980,11 +2007,103 @@ window.HesungLegacyReady=true;
 
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {initializeAuth, inMemoryPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getDatabase, ref, get, set, remove, update, query, orderByChild, equalTo} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js';
+import {getDatabase, ref, get, set, remove, update, query, orderByChild, equalTo, onValue, serverTimestamp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js';
 
 const app = initializeApp(config);
 const auth = initializeAuth(app,{persistence:inMemoryPersistence,popupRedirectResolver:browserPopupRedirectResolver});
 const db = getDatabase(app);
+function makeAccessPanel({service,user,showHome,logout,recheck}){
+  const ids=['church-access-requests','church-access-members','church-access-status'];
+  const [requestsBox,membersBox,message]=ids.map(id=>document.getElementById(id));
+  const applicant=document.getElementById('church-request-form');
+  const requestStatus=document.getElementById('church-request-status');
+  const requestAccount=document.getElementById('church-request-account');
+  const validUID=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
+  const roles={writer:'작성 담당자',head:'부서장 · 결재',print:'출력 담당자'};
+  const title=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
+  let generation=0;
+  function addNotice(root,text){root.replaceChildren(title('p',text));}
+  function busy(button,op){button.disabled=true;return Promise.resolve().then(op).finally(()=>{button.disabled=false});}
+  function item(email,person,profile,social,id) {
+    const article=document.createElement('article');article.className='access-row';
+    article.append(title('strong',person.name||'이름 없음'),title('p',email||''));
+    const form=document.createElement('form');form.className='access-form';
+    const name=document.createElement('input');name.value=profile?.name||social?.name||person.name||'';name.maxLength=40;name.minLength=2;name.required=true;name.setAttribute('aria-label','표시할 실명');
+    const label=title('label','실명');label.append(name);form.append(label);
+    const select=document.createElement('select');select.setAttribute('aria-label','관리부 역할');select.required=true;
+    const off=title('option','권한 없음');off.value='';select.append(off);select.required=false;
+    for(const [value,text] of Object.entries(roles)){const option=title('option',text);option.value=value;select.append(option);}
+    select.value=profile?.role||'';
+    const group=title('label','관리부 역할');group.append(select);form.append(group);
+    const team=document.createElement('select');team.setAttribute('aria-label','사회봉사부 애찬팀 역할');
+    for(const [value,text] of [['','권한 없음'],['lead','애찬팀장 · 식단·매입·결의서 작성']]){const option=title('option',text);option.value=value;team.append(option);}
+    team.value=social?.role||'';
+    const soc=title('label','사회봉사부 애찬팀');soc.append(team);form.append(soc);
+    const save=title('button',profile||social?'변경 저장':'승인');save.type='submit';save.className='church-secondary church-action';form.append(save);
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const real=name.value.trim(),role=select.value,lead=team.value==='lead';
+      if(real.length<2||real.length>40||(role&&!Object.hasOwn(roles,role)))return;
+      if(!role&&!lead&&!profile&&!social){message.textContent='부서 권한을 하나 이상 선택해 주세요.';return;}
+      const labels=(role?'관리부 '+roles[role]:'관리부 권한 없음')+' / '+(lead?'사회봉사부 애찬팀장':'애찬팀 권한 없음');
+      if(!confirm(real+' ('+email+') 계정을 다음 권한으로 저장할까요? '+labels))return;
+      busy(save,async ()=>{
+        await service.update({['profiles/'+id]:role?{name:real,email,role}:null,['socialProfiles/'+id]:lead?{name:real,email,role:'lead'}:null});
+        await openAdmin(real+' 님 권한을 저장했어요.');
+      }).catch(()=>{message.textContent='권한을 저장하지 못했어요. 연결을 확인해 주세요.';});
+    };
+    if(profile||social){
+      const revoke=title('button','모든 권한 취소');revoke.type='button';revoke.className='church-secondary';
+      revoke.onclick=()=>{
+        if(!confirm((profile||social).name+' ('+email+') 계정의 두 부서 권한을 취소할까요? 작성한 기록은 남습니다.'))return;
+        busy(revoke,async()=>{await service.update({['profiles/'+id]:null,['socialProfiles/'+id]:null});await openAdmin((profile||social).name+' 님의 권한을 취소했어요.');})
+         .catch(()=>{message.textContent='권한을 취소하지 못했어요.';});
+      };
+      form.append(revoke);
+    }
+    article.append(form);return article;
+  }
+  async function openAdmin(success=''){
+    const rev=++generation;
+    message.textContent='신청과 등록된 계정을 불러오는 중이에요.';
+    try {
+      const [requestRows,profileRows,socialRows]=await Promise.all([service.read('joinRequests'),service.read('profiles'),service.read('socialProfiles')]);
+      if(rev!==generation)return;
+      const p=profileRows||{}, soc=socialRows||{},rq=requestRows||{};
+      const ordered=(entries)=>entries.sort((a,b)=>String(a[1]?.name||'').localeCompare(String(b[1]?.name||''),'ko'));
+      const pending=ordered(Object.entries(rq).filter(([id,row])=>validUID(id)&&row&&typeof row.name==='string'&&!p[id]&&!soc[id]));
+      const members=ordered(Object.entries({...soc,...p}).filter(([id,row])=>validUID(id)&&row&&(Object.hasOwn(roles,p[id]?.role)||soc[id]?.role==='lead')));
+      if(pending.length)requestsBox.replaceChildren(...pending.map(([id,r])=>item(r.email,r,null,null,id)));else addNotice(requestsBox,'아직 신청한 계정이 없어요.');
+      if(members.length)membersBox.replaceChildren(...members.map(([id,r])=>item(r.email,r,p[id],soc[id],id)));else addNotice(membersBox,'등록된 다른 계정이 없어요.');
+      message.textContent=success;
+    }catch {if(rev===generation)message.textContent='권한 목록을 열지 못했어요.';}
+  }
+  async function showRequest(){
+    requestAccount.textContent=user.email||'구글 이메일을 확인하지 못했어요.';
+    if(!user.emailVerified||!user.email){applicant.hidden=true;requestStatus.textContent='이메일이 확인된 구글 계정이 필요해요.';return;}
+    try {
+      const row=await service.read('joinRequests/'+user.uid);
+      applicant.hidden=!!row;
+      requestStatus.textContent=row?'교회 앱 사용 신청이 접수됐어요. 승인 후 ‘승인 상태 확인’을 눌러주세요.':'아직 사용 권한이 없어요. 실명을 입력하고 신청해 주세요.';
+    }catch{applicant.hidden=true;requestStatus.textContent='신청 화면을 불러오지 못했어요.';}
+  }
+  applicant.onsubmit=e=>{
+    e.preventDefault();
+    const name=applicant.elements.realName.value.trim();
+    if(name.length<2||name.length>40||!user.emailVerified||!user.email)return;
+    const button=applicant.querySelector('button[type="submit"]');
+    busy(button,async()=>{
+      await service.write('joinRequests/'+user.uid,{name,email:user.email,requestedAt:service.timestamp()});
+      await showRequest();
+    }).catch(()=>{requestStatus.textContent='신청하지 못했어요. 잠시 뒤 다시 시도해 주세요.';});
+  };
+  document.getElementById('church-access-back').onclick=showHome;
+  document.getElementById('church-access-refresh').onclick=()=>openAdmin();
+  document.getElementById('church-request-logout').onclick=logout;
+  document.getElementById('church-request-recheck').onclick=()=>recheck();
+  return {openAdmin,showRequest,close(){generation++;requestsBox.replaceChildren();membersBox.replaceChildren();applicant.reset();}};
+}
+
 function createManagement({service, actor, goHome, logOut}) {
   const categories=['시설·수리','전기·수도','청소·위생','소모품','안전·보안','장비·비품','기타'];
   const pane=document.getElementById('church-management');
@@ -2116,6 +2235,13 @@ const mgmt = document.getElementById('church-management');
 const homeTitle = document.getElementById('church-home-title');
 const mgmtTitle = document.getElementById('church-management-title');
 let managementUI=null, socialReady=false, hubReady=false;
+let accessUI=null, ownerControls=false, stopProfile=null;
+const accessPanel=document.getElementById('church-access'),reqPanel=document.getElementById('church-request');
+const accessOpen=document.getElementById('church-access-open'),recheckButton=document.getElementById('church-request-recheck');
+function accessService(){
+  const safe=p=>{if(!canUse()||!(/^(?:profiles|socialProfiles|joinRequests)(?:\/[A-Za-z0-9_-]{1,128})?$/.test(p)))throw new Error('Access denied');return ref(db,'management_v1/'+p);};
+  return {read:async p=>(await get(safe(p))).val(),write:(p,v)=>v===null?remove(safe(p)):set(safe(p),v),update:(values)=>{for(const p of Object.keys(values))safe(p);return update(ref(db),Object.fromEntries(Object.entries(values).map(([p,v])=>['management_v1/'+p,v])));},timestamp:serverTimestamp};
+}
 const mgPath=/^management_v1\/(?:ownerAccess|profiles\/[a-zA-Z0-9_-]+|approvals(?:\/[a-zA-Z0-9_-]+)?|submissions(?:\/[a-zA-Z0-9_-]+)?|photos\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+|signatures\/[a-zA-Z0-9_-]+|finance(?:\/opening|\/monthlyIncome\/[0-9-]+)?)$/;
 function mgService() {
  const checked=p=>{if(!canUse()||!mgPath.test(p))throw new Error('Access denied');return ref(db,p);};
@@ -2125,20 +2251,25 @@ function mgService() {
  };
 }
 function showChurchView(view) {
-  if (!canUse() || !hubReady || view==='social'&&!socialReady || view==='management'&&!managementUI) return;
+  if (!canUse() || !hubReady || view==='social'&&!socialReady || view==='management'&&!managementUI || view==='access'&&!ownerControls) return;
   if(view!=='management')managementUI?.close();
+  if(view!=='access')accessUI?.close();
+  reqPanel.hidden=true;
+  accessPanel.hidden=view!=='access';
   home.hidden = view !== 'home';
   mgmt.hidden = view !== 'management';
   shell.hidden = view !== 'social';
   shell.setAttribute('aria-hidden', String(shell.hidden));
   panel.hidden = true;
   if (view === 'home') homeTitle.focus();
+  if (view === 'access') {document.getElementById('church-access-title').focus();accessUI.openAdmin();}
   if (view === 'management') {mgmtTitle.focus();managementUI.open();}
 }
 document.getElementById('church-social-open').addEventListener('click',()=>showChurchView('social'));
 document.getElementById('church-management-open').addEventListener('click',()=>showChurchView('management'));
 document.getElementById('church-social-back').addEventListener('click',()=>showChurchView('home'));
 
+accessOpen.addEventListener('click',()=>showChurchView('access'));
 document.getElementById('church-home-logout').addEventListener('click',()=>logout.click());
 let uid = null;
 let legacyLoaded = false;
@@ -2151,6 +2282,10 @@ const child = path => {
 };
 function hideShell(){
   managementUI?.close();
+  accessUI?.close();
+  stopProfile?.();stopProfile=null;
+  reqPanel.hidden=true;
+  accessPanel.hidden=true;
   home.hidden = true;
   mgmt.hidden = true;
   shell.hidden = true;
@@ -2183,31 +2318,35 @@ logout.addEventListener('click',async () => {
   status.textContent = '로그아웃하고 있어요.';
   try { await signOut(auth); } finally { location.reload(); }
 });
-login.addEventListener('click',async () => {
-  if (login.disabled || hubReady || legacyLoaded) return;
-  login.disabled = true;
-  status.textContent = '구글 계정을 확인하고 있어요.';
-  try {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({prompt:'select_account'});
-    const {user} = await signInWithPopup(auth, provider);
-    const [social, owner, profile] = await Promise.allSettled([
-      get(ref(db,'aechan')), get(ref(db,'management_v1/ownerAccess')), get(ref(db,'management_v1/profiles/'+user.uid))
+async function configureUser(user){
+    const [social, owner, profile, socialProfile] = await Promise.allSettled([
+      get(ref(db,'aechan')), get(ref(db,'management_v1/ownerAccess')), get(ref(db,'management_v1/profiles/'+user.uid)),
+      get(ref(db,'management_v1/socialProfiles/'+user.uid))
     ]);
     const value=social.status==='fulfilled'?social.value.val():null;
     const found=profile.status==='fulfilled'?profile.value.val():null;
     const isOwner=owner.status==='fulfilled';
+    const team=socialProfile.status==='fulfilled'?socialProfile.value.val():null;
+    const socialLead=!isOwner&&team?.role==='lead'&&typeof team.name==='string'&&team.name.trim();
     const actor=isOwner?{uid:user.uid,name:'김은평',role:'writer',department:'관리부',owner:true}:
       found&&['writer','head','print'].includes(found.role)&&typeof found.name==='string'&&found.name.trim()?
       {uid:user.uid,name:found.name,role:found.role,department:'관리부',owner:false}:null;
-    socialReady=!!(value&&typeof value==='object'&&value.settings);
-    if (auth.currentUser?.uid !== user.uid || !socialReady&&!actor) {
-      if (social.status==='rejected') throw social.reason;
-      throw new Error('Server data unavailable');
+    socialReady=!!((isOwner||socialLead)&&value&&typeof value==='object'&&value.settings);
+    if (auth.currentUser?.uid !== user.uid)throw new Error('Account changed');
+    uid=user.uid;ownerControls=isOwner;
+    if(!accessUI)accessUI=makeAccessPanel({service:accessService(),user,showHome:()=>showChurchView('home'),logout:()=>logout.click(),recheck:async()=>{
+      recheckButton.disabled=true;
+      try{await configureUser(user);}catch{document.getElementById('church-request-status').textContent='승인 상태를 확인하지 못했어요.';}
+      finally{recheckButton.disabled=false;}
+    }});
+    if(!socialReady&&!actor){
+      panel.hidden=true;home.hidden=true;mgmt.hidden=true;accessPanel.hidden=true;reqPanel.hidden=false;
+      document.getElementById('church-request-title').focus();
+      await accessUI.showRequest();
+      return;
     }
-    uid = user.uid;
     const bridge={
-      initial:value,
+      initial:value, socialLead:!!socialLead, linkedName:socialLead?team.name:null, uid:user.uid,
       active: canUse,
       read: async path => (await get(child(path))).val(),
       receiptUpdate: async updates => {
@@ -2221,7 +2360,7 @@ login.addEventListener('click',async () => {
         return val === null ? remove(target) : set(target,val);
       }
     };
-    if(socialReady) {
+    if(socialReady&&!legacyLoaded) {
       window.HesungSecure = bridge;
       await appendLegacyScript();
       legacyLoaded = true;
@@ -2231,8 +2370,26 @@ login.addEventListener('click',async () => {
     if(actor)managementUI=createManagement({actor,service:mgService(),goHome:()=>showChurchView('home'),logOut:()=>logout.click()});
     document.getElementById('church-social-open').hidden=!socialReady;
     document.getElementById('church-management-open').hidden=!managementUI;
+    accessOpen.hidden=!ownerControls;
+    if(!isOwner&&!stopProfile){
+      const invalidate=()=>{hideShell();location.reload();};
+      const expect=(v)=>[v?.role||'',v?.name||''].join('|');
+      const handle1=onValue(ref(db,'management_v1/profiles/'+user.uid),snap=>{if(expect(snap.val())!==expect(found))invalidate();},invalidate);
+      const handle2=onValue(ref(db,'management_v1/socialProfiles/'+user.uid),snap=>{if(expect(snap.val())!==expect(team))invalidate();},invalidate);
+      stopProfile=()=>{handle1();handle2();};
+    }
     hubReady=true;
     showChurchView('home');
+}
+login.addEventListener('click',async () => {
+  if (login.disabled || hubReady || legacyLoaded) return;
+  login.disabled = true;
+  status.textContent = '구글 계정을 확인하고 있어요.';
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({prompt:'select_account'});
+    const {user} = await signInWithPopup(auth, provider);
+    await configureUser(user);
   } catch (e) {
     uid = null;
     hideShell();
