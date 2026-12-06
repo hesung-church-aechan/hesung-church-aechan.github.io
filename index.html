@@ -469,9 +469,44 @@ function normalize(s){
 }
 let S=normalize(store.get(LS));
 let ME=Object.assign({name:'',ids:[],rev:[]},store.get('aechan-me')||{});
-const V={role:store.get('aechan-role'),asMember:false,tab:null,ym:{},week:null,rec:null,dishMgr:false,recOpt:{dessert:false}};
+const V={role:store.get('aechan-role'),profile:store.get('aechan-claim-profile'),asMember:false,tab:null,ym:{},week:null,rec:null,dishMgr:false,recOpt:{dessert:false}};
 const AK={appr:'부서부장',fin:'재무부장'};
+// Existing role permissions are unchanged. Individual profiles on this browser use a stable ID,
+// never the password, as the claimant/signature storage key.
+const PROFILE_KEY='aechan-admin-profiles-v1', WHO_KEY='aechan-claim-names-v1';
+const adminProfiles=()=>store.get(PROFILE_KEY)||{};
+const savedNames=()=>store.get(WHO_KEY)||{};
+const activeProfile=()=>V.role==='owner'?'owner':V.role==='staff'&&(V.profile==='staff-main'||V.profile==='staff-test'||Object.hasOwn(adminProfiles(),V.profile))?V.profile:null;
+const claimName=()=>String(savedNames()[activeProfile()]||'');
+const claimData=d=>{const req=W(d).sg,c=S.settings.claim;return req?.reqAt?{...c,...(req.claim||{who:c.who||''})}:{...c,who:claimName()}};
+const builtInRole=v=>!v?null:OWNER_PIN&&v===OWNER_PIN?'owner':hash(v)===S.settings.pin||(TEST_PIN&&v===TEST_PIN)?'staff':(S.settings.apprPin&&hash(v)===S.settings.apprPin)||(TEST_APPR_PIN&&v===TEST_APPR_PIN)?'appr':(S.settings.finPin&&hash(v)===S.settings.finPin)||(TEST_FIN_PIN&&v===TEST_FIN_PIN)?'fin':null;
+const builtInStaffProfile=v=>hash(v)===S.settings.pin?'staff-main':'staff-test';
+async function adminDigest(pin,salt){
+  const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(pin),'PBKDF2',false,['deriveBits']);
+  const b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:150000},key,256);
+  return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
+}
+async function findPersonal(pin){
+  if(!crypto.subtle)return null;
+  for(const [id,p] of Object.entries(adminProfiles()))if(p.salt&&p.digest===await adminDigest(pin,p.salt))return id;
+  return null;
+}
+async function changeBuiltInPin(inputId,key,label){
+  if(!V.admin)return;
+  const v=$('#'+inputId)?.value||'',h=hash(v);
+  if(v.length<4)return toast('4자 이상으로 정해 주세요');
+  if([OWNER_PIN,TEST_PIN,TEST_APPR_PIN,TEST_FIN_PIN].includes(v)||['pin','apprPin','finPin'].some(k=>k!==key&&S.settings[k]===h)||await findPersonal(v))return toast('이미 쓰는 비밀번호입니다');
+  if(!V.admin)return;
+  S.settings[key]=h;commit('settings');render();toast(label+' 비밀번호를 바꿨습니다');
+}
+function adminProfileCard(){
+  if(!V.owner)return '';
+  const rows=Object.entries(adminProfiles()).map(([id])=>`<div class="row" style="margin-top:8px"><b>${esc(savedNames()[id]||'이름 미등록')}</b><span class="sp"></span><button class="btn warn sm" data-a="adminProfileDel" data-id="${esc(id)}">삭제</button></div>`).join('');
+  return `<div class="card"><h3>개인 관리자 등록</h3><p class="sub">여러 명이 쓰면 관리자마다 다른 비밀번호를 정하세요. 등록한 이름은 그 비밀번호로 들어왔을 때 청구인에 표시됩니다. 이 브라우저에 저장됩니다.</p>${rows}<label class="f">청구인 이름<input id="adminName" type="text" maxlength="30"></label><label class="f">개인 관리자 비밀번호<input id="adminPass" type="password" minlength="6" maxlength="64" autocomplete="new-password"></label><button class="btn sm" data-a="adminProfileAdd">개인 관리자 추가</button></div>`;
+}
+
 function applyRole(){const r=V.role,m=V.asMember;V.admin=!m&&(r==='staff'||r==='owner');V.appr=!m&&(r==='appr'||r==='fin');V.ak=r==='fin'?'fin':'appr';V.owner=!m&&r==='owner'}
+if(V.role==='staff'&&!activeProfile()){V.role=null;V.profile=null;store.set('aechan-role',null);store.set('aechan-claim-profile',null)}
 applyRole();
 function saveLocal(){store.set(LS,S)}
 let pending=0;
@@ -740,7 +775,7 @@ VIEW.set=()=>{
   return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">설정</h2><span class="sp"></span><a class="btn sec sm man" href="manual.pdf" target="_blank" rel="noopener" style="text-decoration:none">📖 사용 설명서 보기</a></div>${TEST_PIN?`<div class="note">테스트 기간이라 비밀번호 ${TEST_PIN}로도 들어올 수 있습니다. 실제 사용 전에 꼭 꺼 주세요.</div>`:''}
   <div class="card">${f('church','교회 이름')}${f('servings','기본 식사 인원 (명)','number','min="1"')}${f('budget','1인 목표 식비 (원)','number','min="0" step="100"')}${f('slots','한 주에 받을 애찬헌금자 수','number','min="1" max="5"')}${f('guide','신도 안내 문구 (애찬헌금 표 위에 표시)')}${f('offerAmt','애찬헌금 1회 금액 (원)','number','min="0" step="10000"')}${f('weekBudget','한 주 기준액 = 헌금 + 교회 보조 (원)','number','min="0" step="10000"')}${f('opening','시작 이월금 (원)','number','step="1000"')}</div>
   <div class="card"><h3>관리자 비밀번호 변경</h3><div class="row"><input type="password" id="np" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password"><button class="btn sm" data-a="pin">변경</button></div><h3 style="margin-top:16px">부장(결재자) 비밀번호</h3><p class="sub" style="margin-bottom:6px">부장님이 이 비밀번호로 들어오면 결재 화면만 보입니다.${TEST_APPR_PIN?` 테스트 기간에는 ${TEST_APPR_PIN}로도 들어올 수 있습니다.`:''}</p><div class="row"><input type="password" id="np2" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password"><button class="btn sm" data-a="pin2">변경</button></div><h3 style="margin-top:16px">재무부장 비밀번호</h3><p class="sub" style="margin-bottom:6px">부서부장 결재가 끝난 결의서를 확인합니다.${TEST_FIN_PIN?` 테스트 기간에는 ${TEST_FIN_PIN}로도 들어올 수 있습니다.`:''}</p><div class="row"><input type="password" id="np3" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password"><button class="btn sm" data-a="pin3">변경</button></div></div>
-  <div class="card"><h3>자료 백업</h3><p class="sub" style="margin-bottom:10px">${REMOTE_URL?'서버와 동기화 중입니다. 모든 기기가 같은 자료를 봅니다.':'지금은 <b>이 기기에만</b> 저장됩니다. 신도들이 각자 휴대폰에서 같은 표를 보고 예약하려면 서버 연결이 필요합니다 (README 참고).'}</p><div class="row"><button class="btn sec" data-a="exp">백업 파일 내려받기</button><label class="btn sec" style="cursor:pointer">백업 불러오기<input type="file" accept=".json" hidden data-c="imp"></label><span class="sp"></span><button class="btn warn" data-a="reset">전체 초기화</button></div></div>
+  ${adminProfileCard()}<div class="card"><h3>자료 백업</h3><p class="sub" style="margin-bottom:10px">${REMOTE_URL?'서버와 동기화 중입니다. 모든 기기가 같은 자료를 봅니다.':'지금은 <b>이 기기에만</b> 저장됩니다. 신도들이 각자 휴대폰에서 같은 표를 보고 예약하려면 서버 연결이 필요합니다 (README 참고).'}</p><div class="row"><button class="btn sec" data-a="exp">백업 파일 내려받기</button><label class="btn sec" style="cursor:pointer">백업 불러오기<input type="file" accept=".json" hidden data-c="imp"></label><span class="sp"></span><button class="btn warn" data-a="reset">전체 초기화</button></div></div>
   <div class="card"><h3>이 기기 로그인</h3><p class="sub" style="margin-bottom:10px">이 기기는 비밀번호 없이 관리자 화면이 열립니다. 다른 사람과 같이 쓰는 기기라면 로그아웃해 주세요.</p><button class="btn warn" data-a="logout">이 기기에서 로그아웃</button></div>`;
 };
 
@@ -764,9 +799,37 @@ const A={
   dclose,
   mode(){if(V.role){V.asMember=!V.asMember;applyRole();V.tab=null;render();scrollTo(0,0);return}
     dlg(`<h3>관리자 로그인</h3><p class="sub" style="margin-bottom:10px">한 번 들어오면 이 기기에서는 다시 묻지 않습니다.</p><label class="f">비밀번호<input type="password" id="pw" autocomplete="current-password"></label>${dfoot('login','들어가기')}`);$('#pw').focus()},
-  login(){const v=$('#pw').value,role=OWNER_PIN&&v===OWNER_PIN?'owner':hash(v)===S.settings.pin||(TEST_PIN&&v===TEST_PIN)?'staff':(S.settings.apprPin&&hash(v)===S.settings.apprPin)||(TEST_APPR_PIN&&v===TEST_APPR_PIN)?'appr':(S.settings.finPin&&hash(v)===S.settings.finPin)||(TEST_FIN_PIN&&v===TEST_FIN_PIN)?'fin':null;
-    if(!role)return toast('비밀번호가 맞지 않습니다');V.role=role;V.asMember=false;store.set('aechan-role',role);applyRole();V.tab=null;dclose();render()},
-  logout(){if(!confirm('이 기기에서 로그아웃할까요? 다음에 들어올 때 비밀번호를 다시 넣어야 합니다.'))return;V.role=null;V.asMember=false;localStorage.removeItem('aechan-role');applyRole();V.tab=null;render()},
+  async login(){
+    const input=$('#pw');if(!input||input.disabled)return;const v=input.value;input.disabled=true;
+    try{
+      let role=builtInRole(v),profile=role==='owner'?'owner':role==='staff'?builtInStaffProfile(v):null;
+      if(!role&&v){profile=await findPersonal(v);if(profile)role='staff'}
+      if(!$('#dlg').open||$('#pw')!==input)return;
+      if(!role)return toast('비밀번호가 맞지 않습니다');
+      A.clTouch();V.role=role;V.profile=profile;V.signEdit=false;V.claimDate=null;V.asMember=false;store.set('aechan-role',role);store.set('aechan-claim-profile',profile);applyRole();V.tab=null;dclose();render();
+    }catch(e){toast('로그인하지 못했습니다. 브라우저에서 다시 시도해 주세요.')}finally{input.disabled=false}
+  },
+  logout(){if(!confirm('이 기기에서 로그아웃할까요? 다음에 들어올 때 비밀번호를 다시 넣어야 합니다.'))return;A.clTouch();V.role=null;V.profile=null;V.signEdit=false;V.claimDate=null;V.asMember=false;localStorage.removeItem('aechan-role');localStorage.removeItem('aechan-claim-profile');applyRole();V.tab=null;render()},
+  async adminProfileAdd(el){
+    if(!V.owner||el.disabled)return;
+    if(Object.keys(adminProfiles()).length>=12)return toast('이 브라우저에는 개인 관리자 12명까지 등록할 수 있습니다');
+    const name=$('#adminName').value.trim().slice(0,30),pin=$('#adminPass').value;
+    if(!name||pin.length<6||pin.length>64)return toast('이름과 6~64자의 다른 비밀번호를 입력해 주세요');
+    if(!crypto.subtle)return toast('개인 관리자를 등록하려면 HTTPS 또는 안전한 로컬 브라우저에서 열어 주세요');
+    el.disabled=true;
+    try{
+      if(builtInRole(pin)||await findPersonal(pin))return toast('이미 쓰는 비밀번호입니다');
+      if(!V.owner)return;
+      const id='staff-'+uid(),salt=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+      const digest=await adminDigest(pin,salt);
+      if(!V.owner)return;
+      store.set(PROFILE_KEY,{...adminProfiles(),[id]:{salt,digest}});store.set(WHO_KEY,{...savedNames(),[id]:name});render();toast('개인 관리자를 등록했습니다');
+    }catch(e){toast('등록하지 못했습니다')}finally{el.disabled=false}
+  },
+  adminProfileDel(el){
+    if(!V.owner||!confirm('이 브라우저에서 이 관리자 로그인을 삭제할까요? 기존 결의서는 유지됩니다.'))return;
+    const id=el.dataset.id,records=adminProfiles(),names=savedNames();delete records[id];delete names[id];store.set(PROFILE_KEY,records);store.set(WHO_KEY,names);localStorage.removeItem('aechan-sign-'+id);render();
+  },
   // 식단
   addDishName(el){const d=el.dataset.d,inp=document.querySelector(`.dnm[data-d="${d}"]`),name=(inp.value||'').trim().replace(/\s+/g,' ');if(!name)return toast('메뉴 이름을 적어 주세요');
     const key=x=>x.replace(/\s/g,''),k=key(name),ids=Object.keys(S.dishes),byName=n=>ids.find(i=>key(S.dishes[i].name)===n);
@@ -866,9 +929,9 @@ const A={
     ds.forEach(d=>{getW(d).dishes=[...V.rec.w[d].dishes];commit('weeks',d)});toast('식단에 넣었습니다');if(!el.dataset.d){V.ym.plan=curYm();V.tab='plan'}render()},
   // 설정
   setF(el){const f=el.dataset.f;S.settings[f]=el.type==='number'?+el.value||0:el.value.trim();if(f==='slots')S.settings.slots=Math.min(5,Math.max(1,S.settings.slots));commit('settings');render()},
-  pin(){const v=$('#np').value;if(v.length<4)return toast('4자 이상으로 정해 주세요');S.settings.pin=hash(v);commit('settings');render();toast('비밀번호를 바꿨습니다')},
-  pin2(){const v=$('#np2').value;if(v.length<4)return toast('4자 이상으로 정해 주세요');if(hash(v)===S.settings.pin)return toast('관리자 비밀번호와 다르게 정해 주세요');S.settings.apprPin=hash(v);commit('settings');render();toast('부장 비밀번호를 정했습니다')},
-  pin3(){const v=$('#np3').value;if(v.length<4)return toast('4자 이상으로 정해 주세요');if(hash(v)===S.settings.pin||hash(v)===S.settings.apprPin)return toast('다른 비밀번호와 다르게 정해 주세요');S.settings.finPin=hash(v);commit('settings');render();toast('재무부장 비밀번호를 정했습니다')},
+  async pin(){await changeBuiltInPin('np','pin','관리자')},
+  async pin2(){await changeBuiltInPin('np2','apprPin','부장')},
+  async pin3(){await changeBuiltInPin('np3','finPin','재무부장')},
   exp(){dl('애찬-백업-'+today()+'.json',JSON.stringify(S),'application/json')},
   imp(el){const f=el.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(x.kind==='aechan-offerings'){let n=0;for(const d in x.offerings)for(const id in x.offerings[d]){S.offerings[d]=S.offerings[d]||{};if(!S.offerings[d][id]){S.offerings[d][id]=x.offerings[d][id];n++}}saveLocal();rput('offerings',S.offerings);render();return toast(`섬김이 기록 ${n}건을 더했습니다`)}if(!x.settings||!x.dishes)throw 0;if(!confirm('지금 자료를 백업 파일 내용으로 모두 바꿀까요?'))return;S=normalize(x);saveLocal();rput('',S);render();toast('불러왔습니다')}catch(e){toast('백업 파일을 읽을 수 없습니다')}};r.readAsText(f)},
   reset(){if(confirm('식단·매입·헌금·결산 자료를 모두 지웁니다. 되돌릴 수 없습니다. 계속할까요?')&&confirm('정말 초기화할까요?')){const pin=S.settings.pin;S=normalize({settings:{pin}});saveLocal();rput('',S);render()}},
@@ -888,10 +951,10 @@ async function photoSet(id,v){PHC[id]=v;try{await idb.set(id,v)}catch(e){toast('
 function photoDel(id){delete PHC[id];idb.del(id).catch(()=>{});if(REMOTE_URL)fetch(phUrl(id),{method:'DELETE'}).catch(()=>{})}
 const loadImg=src=>new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('img'));i.src=src});
 async function shrink(file){const src=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)});
-  const im=await loadImg(src),k=Math.min(1,1500/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+  const im=await loadImg(src),k=Math.min(1,2400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.75)}
 const rcs=d=>Object.entries(W(d).rc||{}).map(([id,r])=>({id,...r})).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(a.at||0)-(b.at||0));
-const SIGN_KEY='aechan-sign',signKey=()=>V.appr?'aechan-sign-'+V.ak:SIGN_KEY;
+const signKey=()=>V.appr?'aechan-sign-'+V.ak:'aechan-sign-'+(activeProfile()||'unassigned');
 function han(n){n=Math.round(n);if(!n)return'영';const dg='영일이삼사오육칠팔구',u=['','십','백','천'],b=['','만','억','조'];let o='',g=0;
   while(n>0){const c=n%10000;if(c){let s='';String(c).split('').reverse().forEach((ch,i)=>{if(ch!=='0')s=dg[+ch]+u[i]+s});o=s+b[g]+o}n=Math.floor(n/10000);g++}return o}
 const FONT='"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif';
@@ -914,17 +977,19 @@ function drawForm(x,ox,o){
   o.lines.forEach((l,i)=>{const y=664+i*25;if(l.bold){x.fillRect(ox+48,y-21,680,1)}T(l.a,50,y,18);T(l.b,128,y,18,'left',455);T(l.c,726,y,18,'right')});
 }
 async function buildClaim(d){
-  const c=S.settings.claim,list=rcs(d),total=list.reduce((a,r)=>a+(+r.amount||0),0),W_=1517,H_=1073,sgw=W(d).sg||{},sd=sgw.reqAt?sgw.req:store.get(SIGN_KEY);
+  const c=claimData(d),list=rcs(d),total=list.reduce((a,r)=>a+(+r.amount||0),0),W_=1517,H_=1073,sgw=W(d).sg||{},sd=sgw.reqAt?sgw.req:store.get(signKey());
   const tpl=await loadImg(TPL),sign=sd?await loadImg(sd):null,sign2=sgw.appr?await loadImg(sgw.appr):null,sign3=sgw.fin?await loadImg(sgw.fin):null,cv=()=>{const c=document.createElement('canvas');c.width=W_;c.height=H_;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W_,H_);return[c,x]};
   const sh=s=>{const p=pd(s);return (p.getMonth()+1)+'/'+p.getDate()};
   const who=offs(d).map(o=>o.name+(o.memo?' / '+o.memo:'')).join(', ');
-  let lines=list.map(r=>({a:sh(r.date),b:r.desc,c:(+r.amount||0).toLocaleString('ko-KR')+'원'}));const CAP=11,headL={a:sh(d),b:'주일애찬'+(who?` (${who})`:''),c:''},sumL={a:'합계',b:`총 ${list.length}건`,c:total.toLocaleString('ko-KR')+'원',bold:1};
-  if(lines.length+2>CAP*2){const cut=lines.length-(CAP*2-3);lines=lines.slice(0,CAP*2-3);lines.push({a:'',b:`외 ${cut}건 (첨부 영수증 참조)`,c:''})}
-  lines.unshift(headL);lines.push(sumL);
-  const pages=[],[c1,x1]=cv();x1.drawImage(tpl,0,0);x1.drawImage(tpl,758,0);
-  const base={date:sgw.date||V.claimDate||today(),c,total,sign,sign2,sign3,pos:sgw.pos||c.signPos};drawForm(x1,0,{...base,lines:lines.slice(0,CAP)});
-  if(lines.length>CAP)drawForm(x1,758,{...base,lines:lines.slice(CAP)});
-  pages.push(c1);
+  const CAP=11,headL={a:sh(d),b:'주일애찬'+(who?` (${who})`:''),c:''},sumL={a:'합계',b:`총 ${list.length}건`,c:total.toLocaleString('ko-KR')+'원',bold:1};
+  const lines=[headL,...list.map(r=>({a:sh(r.date),b:r.desc,c:(+r.amount||0).toLocaleString('ko-KR')+'원'})),sumL];
+  const pages=[],base={date:sgw.date||V.claimDate||today(),c,total,sign,sign2,sign3,pos:sgw.pos||c.signPos};
+  for(let i=0;i<lines.length;i+=CAP*2){
+    const [c1,x1]=cv();x1.drawImage(tpl,0,0);x1.drawImage(tpl,758,0);
+    drawForm(x1,0,{...base,lines:lines.slice(i,i+CAP)});
+    if(lines.length>i+CAP)drawForm(x1,758,{...base,lines:lines.slice(i+CAP,i+CAP*2)});
+    pages.push(c1);
+  }
   const ph=[];for(const[i,r]of list.entries()){const v=await photoGet(r.id);if(v)ph.push({r,n:i+1,im:await loadImg(v)})}
   const np=Math.ceil(ph.length/4),per=Math.max(2,Math.ceil(ph.length/(np||1)));
   for(let p=0;p<np;p++){const[cn,x]=cv(),part=ph.slice(p*per,p*per+per),cw=(W_-60)/per;
@@ -951,7 +1016,7 @@ function makePdf(imgs){
 function cropShow(){const b=$('#cb'),c=ED.crop;if(!b)return;b.style.left=c[0]*100+'%';b.style.top=c[1]*100+'%';b.style.width=(c[2]-c[0])*100+'%';b.style.height=(c[3]-c[1])*100+'%'}
 function cropBind(){const w=$('#cw');let h=null;cropShow();
   const pos=e=>{const r=w.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
-  w.onpointerdown=e=>{const[x,y]=pos(e),c=ED.crop;h=[Math.abs(x-c[0])<Math.abs(x-c[2])?0:2,Math.abs(y-c[1])<Math.abs(y-c[3])?1:3];w.setPointerCapture(e.pointerId);w.onpointermove(e);e.preventDefault()};
+  w.onpointerdown=e=>{A.rcOcrChanged();const[x,y]=pos(e),c=ED.crop;h=[Math.abs(x-c[0])<Math.abs(x-c[2])?0:2,Math.abs(y-c[1])<Math.abs(y-c[3])?1:3];w.setPointerCapture(e.pointerId);w.onpointermove(e);e.preventDefault()};
   w.onpointermove=e=>{if(!h)return;const[x,y]=pos(e),c=ED.crop;c[h[0]]=h[0]?Math.max(x,c[0]+.12):Math.min(x,c[2]-.12);c[h[1]]=h[1]===3?Math.max(y,c[1]+.12):Math.min(y,c[3]-.12);cropShow()};
   w.onpointerup=w.onpointercancel=()=>{h=null}}
 async function cropApply(src,c){if(!c||(c[0]<.01&&c[1]<.01&&c[2]>.99&&c[3]>.99))return src;const im=await loadImg(src),cv=document.createElement('canvas'),sx=c[0]*im.width,sy=c[1]*im.height;cv.width=Math.round((c[2]-c[0])*im.width);cv.height=Math.round((c[3]-c[1])*im.height);cv.getContext('2d').drawImage(im,sx,sy,cv.width,cv.height,0,0,cv.width,cv.height);return cv.toDataURL('image/jpeg',.82)}
@@ -967,11 +1032,11 @@ function afterRender(){ingFilter();
 const pdfBtns=()=>`<p>${V.pdf.pages}쪽 · 청구 ${won(V.pdf.total)} · 영수증 ${V.pdf.count}건${V.pdf.noPhoto?` (사진 없는 ${V.pdf.noPhoto}건은 내역에만 기재)`:''}</p><div class="row" style="margin-top:10px"><button class="btn" data-a="clShare">사무실에 보내기</button><a class="btn sec" href="${V.pdf.url}" download="${esc(V.pdf.name)}" style="text-decoration:none">내려받기</a><a class="btn sec" href="${V.pdf.url}" target="_blank" rel="noopener" style="text-decoration:none">미리보기</a></div>`;
 const signPad=(sg,help)=>sg&&!V.signEdit?`<div class="row"><img src="${sg}" alt="저장된 서명" style="height:70px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px"><span class="sp"></span><button class="btn sec sm" data-a="sgEdit">다시 쓰기</button><button class="btn warn sm" data-a="sgDel">삭제</button></div>`:`<p class="sub">${help}</p><canvas id="sg" width="640" height="240" style="width:100%;max-width:480px;border:1px dashed #9a94a8;border-radius:10px;background:#fff;touch-action:none;margin:8px 0;display:block"></canvas><div class="row"><button class="btn sec sm" data-a="sgClear">지우기</button><button class="btn sm" data-a="sgSave">서명 저장</button>${sg?'<button class="btn sec sm" data-a="sgEdit">취소</button>':''}</div>`;
 VIEW.appr=()=>{
-  const k=V.ak,me=AK[k],sg=store.get('aechan-sign-'+k),ds_=Object.keys(S.weeks).filter(d=>S.weeks[d].sg?.reqAt).sort().reverse(),c=S.settings.claim;
+  const k=V.ak,me=AK[k],sg=store.get('aechan-sign-'+k),ds_=Object.keys(S.weeks).filter(d=>S.weeks[d].sg?.reqAt).sort().reverse();
   let h=!V.appr?'<div class="note">결재 현황입니다. 결재는 부서부장·재무부장 비밀번호로 들어온 기기에서만 할 수 있습니다.</div>':`<div class="row" style="margin-bottom:10px"><span class="sp"></span><a class="btn sec sm" href="manual.pdf" target="_blank" rel="noopener" style="text-decoration:none">📖 사용 설명서</a><button class="btn sec sm" data-a="logout">이 기기에서 로그아웃</button></div><div class="card"><h3>${me} 서명</h3>${signPad(sg,`처음 한 번만 아래 칸에 서명해 저장해 두세요. 다음부터는 ‘확인’만 누르면 이 서명이 결의서 ${me} 칸에 들어갑니다.`)}</div>`;
   if(!ds_.length)return h+'<p class="empty">결재를 기다리는 지출결의서가 없습니다.</p>';
   const st=(w,x)=>w.sg[x]?`<span class="tag g">${AK[x]} 완료</span>`:`<span class="tag r">${AK[x]} 대기</span>`;
-  return h+ds_.map(d=>{const w=S.weeks[d],L=rcs(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),ok=!!w.sg[k],wait=k==='fin'&&!w.sg.appr,all=w.sg.appr&&w.sg.fin;
+  return h+ds_.map(d=>{const w=S.weeks[d],L=rcs(d),c=claimData(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),ok=!!w.sg[k],wait=k==='fin'&&!w.sg.appr,all=w.sg.appr&&w.sg.fin;
     return `<div class="card${V.appr&&!ok&&!wait?' hl':''}"><h3>${md(d)} 주일애찬 지출결의서</h3><p style="margin-bottom:4px">${st(w,'appr')}${st(w,'fin')}</p><p class="sub">청구인 ${esc(c.who)} · ${esc(c.dept)}부 · 청구일 ${md(w.sg.date||d)}</p>
     ${L.map((r,i)=>`<div class="rc">${r.photo?`<img data-ph="${r.id}" alt="" data-a="rcView" data-id="${r.id}">`:''}<div class="tn"><b>${i+1}. ${esc(r.desc)}</b><div class="sub">${md(r.date)}${r.photo?' · 사진을 누르면 크게 보입니다':' · 영수증 사진 없음'}</div></div><b class="am">${won(r.amount)}</b></div>`).join('')}
     <div class="row" style="padding:10px 0"><b>청구 금액</b><span class="sp"></span><b>${won(total)}</b></div>
@@ -980,7 +1045,7 @@ VIEW.appr=()=>{
 };
 VIEW.claim=()=>{
   const o=curYm(),su=sundays(o.y,o.m);if(!su.includes(V.week))V.week=su.find(d=>d>=today())||su.at(-1);
-  const d=V.week,w=W(d),L=rcs(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),c=S.settings.claim,sg=store.get(SIGN_KEY);
+  const d=V.week,w=W(d),L=rcs(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),c=claimData(d),sg=store.get(signKey());
   let bought=0;for(const k in w.buy)if(w.buy[k].done)bought+=w.buy[k].qty*w.buy[k].price;
   if(V.pdf&&V.pdf.d!==d){URL.revokeObjectURL(V.pdf.url);V.pdf=null}
   const f=(k,l,ph='')=>`<label class="f">${l}<input type="text" value="${esc(c[k])}" data-c="clF" data-f="${k}" placeholder="${ph}"></label>`,sel=(k,l,ops)=>`<label class="f">${l}<select data-c="clF" data-f="${k}">${ops.map(v=>`<option ${v===c[k]?'selected':''}>${v}</option>`).join('')}</select></label>`;
@@ -990,7 +1055,7 @@ VIEW.claim=()=>{
   h+=`<div class="card"><h3>${md(d)} 주 영수증 (${L.length}장)</h3>${L.map((r,i)=>`<div class="rc"><img data-ph="${r.id}" alt="" data-a="rcView" data-id="${r.id}"><div class="tn"><b>${i+1}. ${esc(r.desc)}</b><div class="sub">${md(r.date)}</div></div><b class="am">${won(r.amount)}</b><button class="btn warn sm" data-a="rcDel" data-id="${r.id}">×</button></div>`).join('')||'<p class="sub">장을 본 뒤 영수증을 찍어 올리면 이 주의 지출결의서에 순서대로 들어갑니다.</p>'}
   ${L.length?`<div class="row" style="padding-top:10px"><b>청구 금액</b><span class="sp"></span><b>${won(total)}</b></div><p class="sub">일금 ${han(total)}원정${bought?` · 매입 탭 구매 완료 합계 ${won(bought)}${Math.round(bought)!==Math.round(total)?' <span class="neg">(영수증 합계와 다릅니다)</span>':' (일치)'}`:''}</p>`:''}
   <div class="row" style="margin-top:12px"><label class="btn" style="cursor:pointer">📷 영수증 촬영<input type="file" accept="image/*" capture="environment" hidden data-c="rcPick"></label><label class="btn sec" style="cursor:pointer">사진첩에서 선택<input type="file" accept="image/*" hidden data-c="rcPick"></label><button class="btn sec" data-a="rcOpen">사진 없이 추가</button></div></div>`;
-  h+=`<div class="card"><h3>결의서 기재 사항</h3><p class="sub" style="margin-bottom:10px">한 번 적어 두면 다음 주에도 그대로 쓰입니다.</p><label class="f">청구일<input type="date" value="${V.claimDate||today()}" data-c="clDate"></label>${f('who','청구인')}${f('dept','청구부서 (‘부’ 앞에 들어갈 이름)','예: 사회봉사')}${sel('kind','구분',['결산','가지급','표시 안 함'])}${sel('recv','수령방법',['통장입금','현금수령'])}${f('acct','입금계좌','예: 농협 123-4567-8901-23 홍길동')}${f('b1','예산 — 관')}${f('b2','예산 — 항')}${f('b3','예산 — 목')}</div>`;
+  h+=`<div class="card"><h3>결의서 기재 사항</h3><p class="sub" style="margin-bottom:10px">청구인은 이 브라우저에서 관리자 로그인별로 저장됩니다. 결재를 요청한 주에는 당시 청구인 이름을 그대로 씁니다.</p><label class="f">청구일<input type="date" value="${V.claimDate||today()}" data-c="clDate"></label>${w.sg?.reqAt?`<p class="sub" style="margin-bottom:12px">청구인: <b>${esc(c.who||'기록 없음')}</b> (결재 요청본)</p>`:f('who','청구인 (처음 한 번 입력)')}${f('dept','청구부서 (‘부’ 앞에 들어갈 이름)','예: 사회봉사')}${sel('kind','구분',['결산','가지급','표시 안 함'])}${sel('recv','수령방법',['통장입금','현금수령'])}${f('acct','입금계좌','예: 농협 123-4567-8901-23 홍길동')}${f('b1','예산 — 관')}${f('b2','예산 — 항')}${f('b3','예산 — 목')}</div>`;
   const sgw=w.sg||{};
   const stg=x=>sgw[x]?`<span class="tag g">${AK[x]} 완료 ${md(ds(new Date(sgw[x+'At'])))}</span>`:`<span class="tag r">${AK[x]} 대기</span>`;
   h+=`<div class="card hl"><h3>결재</h3>${sgw.reqAt?`<p style="margin-bottom:6px">${stg('appr')}${stg('fin')}</p>`:''}${sgw.appr&&sgw.fin?`<p>부서부장·재무부장 결재가 끝났습니다. 아래에서 PDF를 다시 만들면 두 서명이 들어갑니다.</p>`:sgw.appr?`<p>부서부장 결재 완료. 재무부장 확인을 기다립니다.</p><div class="row" style="margin-top:10px"><button class="btn sec sm" data-a="apNext" data-d="${d}">재무부장께 요청 보내기</button></div>`:sgw.reqAt?`<p>${md(ds(new Date(sgw.reqAt)))}에 부서부장께 요청했습니다.</p><div class="row" style="margin-top:10px"><button class="btn sec sm" data-a="clReqSend">요청 다시 보내기</button><button class="btn warn sm" data-a="clReqCancel">요청 취소</button></div>`:`<p class="sub" style="margin-bottom:10px">요청하면 부서부장 → 재무부장 순서로 앱에서 내용을 보고 ‘확인’ 한 번으로 서명합니다.</p><button class="btn" data-a="clReq" ${L.length?'':'disabled style="opacity:.5"'}>결재 요청</button>`}${REMOTE_URL?'':'<p class="sub" style="margin-top:8px">서버 연결 전이라 지금은 <b>이 기기에서만</b> 결재할 수 있습니다. 부장님 휴대폰에서 결재하려면 서버 연결이 필요합니다.</p>'}</div>`;
@@ -999,17 +1064,69 @@ VIEW.claim=()=>{
 };
 Object.assign(A,{
   clTouch(){if(V.pdf){URL.revokeObjectURL(V.pdf.url);V.pdf=null}},
-  async rcPick(el){const f=el.files[0];if(!f)return;try{toast('사진을 준비하는 중…');A.rcOpen(null,await shrink(f))}catch(e){toast('사진을 읽지 못했습니다')}},
-  rcOpen(el,img){if(typeof img!=='string')img=null;const d=V.week,t=today();ED={d,img};const vs=[...new Set(Object.values(S.ings).map(x=>x.vendor).filter(Boolean))];
-    dlg(`<h3>영수증 추가</h3>${img?`<p class="sub">모서리를 끌어 영수증만 남기세요.</p><div style="text-align:center;margin:6px 0"><div id="cw"><img id="ci" src="${img}" alt="영수증" draggable="false"><div id="cb"><i></i><i></i><i></i><i></i></div></div></div><div class="row" style="justify-content:center;margin-bottom:12px"><button class="btn sec sm" data-a="rcRot">↻ 90° 돌리기</button><button class="btn sec sm" data-a="rcCropReset">자르기 초기화</button></div>`:''}<label class="f">사용 날짜<input type="date" id="rd" value="${t}"></label><label class="f">내용 (구입처·품목)<input type="text" id="rs" list="rvl" maxlength="40" data-c="rcDesc" placeholder="예: ○○정육점 돼지고기"><datalist id="rvl">${vs.map(v=>`<option value="${esc(v)}">`).join('')}</datalist></label><label class="f">금액 (원)<input type="number" id="ra" min="0" step="10" inputmode="numeric"></label>${dfoot('rcSave','추가')}`);ED.crop=[0,0,1,1];if(img)cropBind()},
+  async rcPick(el){const f=el.files[0];el.value='';if(!f||!V.admin)return;const d=V.week,p=activeProfile();try{toast('사진을 준비하는 중…');const img=await shrink(f);if(V.admin&&V.week===d&&activeProfile()===p)A.rcOpen(null,img)}catch(e){toast('사진을 읽지 못했습니다')}},
+  rcOpen(el,img){if(typeof img!=='string')img=null;const d=V.week,t=today();ED={d,img,ocrTick:0,ocrFields:{}};const vs=[...new Set(Object.values(S.ings).map(x=>x.vendor).filter(Boolean))];
+    dlg(`<h3>영수증 추가</h3>${img?`<p class="sub">모서리를 끌어 영수증만 남기세요.</p><div style="text-align:center;margin:6px 0"><div id="cw"><img id="ci" src="${img}" alt="영수증" draggable="false"><div id="cb"><i></i><i></i><i></i><i></i></div></div></div><div class="row" style="justify-content:center;margin-bottom:12px"><button class="btn sec sm" data-a="rcRot">↻ 90° 돌리기</button><button class="btn sec sm" data-a="rcCropReset">자르기 초기화</button><button class="btn sec sm" data-a="rcRead">사진 다시 읽기</button></div><p class="sub" id="ocr-status" role="status" style="margin-bottom:8px"></p><details id="ocr-items" hidden style="margin-bottom:10px"><summary class="sub">읽은 품목과 금액</summary><div id="ocr-item-list" class="sub" style="white-space:pre-line;padding:6px 0 0 8px"></div></details>`:''}<label class="f">사용 날짜<input type="date" id="rd" value="${t}"></label><label class="f">내용 (구입처·품목)<input type="text" id="rs" list="rvl" maxlength="100" data-c="rcDesc" placeholder="예: ○○정육점 돼지고기"><datalist id="rvl">${vs.map(v=>`<option value="${esc(v)}">`).join('')}</datalist></label><label class="f">금액 (원)<input type="number" id="ra" min="1" step="1" inputmode="numeric"></label>${dfoot('rcSave','추가')}`);ED.crop=[0,0,1,1];if(img){cropBind();A.rcRead()}},
+  async rcRead(){
+    const e=ED,node=$('#ocr-status');
+    if(!V.admin||!e?.img||!node||!$('#dlg').open)return;
+    const token=++e.ocrTick,ids=['rs','ra','rd'];
+    const details=$('#ocr-items');if(details)details.hidden=true;
+    const initial=Object.fromEntries(ids.map(id=>[id,$('#'+id).value]));
+    const live=()=>V.admin&&ED===e&&e.ocrTick===token&&$('#dlg').open&&$('#ocr-status')===node;
+    node.textContent='사진에서 품목과 결제금액을 읽는 중… 처음에는 조금 걸릴 수 있습니다.';
+    try{
+      const photo=await cropApply(e.img,e.crop.slice());
+      if(!live())return;
+      const result=await recognizeAechanReceipt(photo,progress=>{if(live()&&progress>0)node.textContent='사진을 읽는 중… '+Math.round(progress*100)+'%'});
+      if(!live())return;
+      const desc=String(result.desc||'').trim().slice(0,100),amount=Number.isSafeInteger(result.amount)&&result.amount>0?String(result.amount):'';
+      const date=/^\d{4}-\d{2}-\d{2}$/.test(result.date||'')?result.date:'';
+      const set=(id,value)=>{
+        const field=$('#'+id);
+        if(!field||field.value!==initial[id])return;
+        const auto=e.ocrFields[id]===initial[id];
+        if(!auto&&initial[id]&&!(id==='rd'&&initial[id]===today()&&!e.dateEdited))return;
+        if(value||auto){field.value=value||(id==='rd'?today():'');e.ocrFields[id]=field.value}
+      };
+      set('rs',desc);set('ra',amount);if(date||e.ocrFields.rd)set('rd',date);
+      if(details&&Array.isArray(result.items)&&result.items.length){
+        $('#ocr-item-list').textContent=result.items.slice(0,40).map(i=>String(i.name||'')+' · '+won(i.amount)).join('\n');
+        details.hidden=false;
+      }
+      node.textContent=desc&&amount?'자동 입력했습니다. 이름과 금액을 사진과 대조한 뒤 추가해 주세요.':desc||amount?'일부만 읽었습니다. 빈칸을 직접 채우고 결과를 확인해 주세요.':'품목과 금액을 읽지 못했습니다. 직접 입력하거나 사진을 잘라 다시 읽어 주세요.';
+    }catch(err){if(live())node.textContent='자동 인식이 안 됐습니다. 인터넷 연결을 확인한 뒤 다시 읽거나 직접 적어 주세요.'}
+  },
+  rcOcrChanged(){
+    const node=$('#ocr-status');if(!node||!ED?.img)return;
+    ED.ocrTick++;const details=$('#ocr-items');if(details)details.hidden=true;node.textContent='사진 편집을 마쳤으면 ‘사진 다시 읽기’를 누르세요.';
+  },
   rcDesc(el){const w=W(ED.d),a=$('#ra');if(a.value)return;let s=0;for(const k in w.buy)if(w.buy[k].done&&S.ings[k]?.vendor&&S.ings[k].vendor===el.value.trim())s+=w.buy[k].qty*w.buy[k].price;if(s)a.value=Math.round(s)},
-  async rcSave(){const desc=$('#rs').value.trim(),amount=+$('#ra').value||0,date=$('#rd').value;if(!desc||!amount||!date)return toast('날짜·내용·금액을 모두 적어 주세요');
-    const id=uid(),w=getW(ED.d);if(ED.img)await photoSet(id,await cropApply(ED.img,ED.crop));(w.rc=w.rc||{})[id]={date,desc,amount,photo:!!ED.img,at:Date.now()};delete w.sg;A.clTouch();commit('weeks',ED.d);dclose();render()},
-  async rcRot(){const im=await loadImg(ED.img),c=document.createElement('canvas');c.width=im.height;c.height=im.width;const x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(im,0,0);ED.img=c.toDataURL('image/jpeg',.85);$('#ci').src=ED.img;ED.crop=[0,0,1,1];cropShow()},
-  rcCropReset(){ED.crop=[0,0,1,1];cropShow()},
+  async rcSave(){
+    const e=ED;if(!V.admin||!e||e.saving)return;
+    const desc=$('#rs').value.trim(),amount=Number($('#ra').value),date=$('#rd').value;
+    if(!desc||!Number.isSafeInteger(amount)||amount<1||!date)return toast('날짜·내용·금액을 모두 적어 주세요');
+    e.saving=true;e.ocrTick++;
+    const btn=$('[data-a="rcSave"]');if(btn)btn.disabled=true;
+    try{
+      const id=uid();
+      if(e.img){const photo=await cropApply(e.img,e.crop);if(ED!==e||!$('#dlg').open||!V.admin)return;await photoSet(id,photo)}
+      if(ED!==e||!$('#dlg').open||!V.admin){if(e.img)photoDel(id);return}
+      const w=getW(e.d);(w.rc=w.rc||{})[id]={date,desc,amount,photo:!!e.img,at:Date.now()};delete w.sg;A.clTouch();commit('weeks',e.d);dclose();render();
+    }catch(err){toast('영수증을 저장하지 못했습니다. 다시 시도해 주세요.')}finally{e.saving=false;if(btn)btn.disabled=false}
+  },
+  async rcRot(){const e=ED;A.rcOcrChanged();const im=await loadImg(e.img),c=document.createElement('canvas');c.width=im.height;c.height=im.width;const x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(im,0,0);if(ED!==e||!$('#dlg').open)return;ED.img=c.toDataURL('image/jpeg',.85);$('#ci').src=ED.img;ED.crop=[0,0,1,1];cropShow()},
+  rcCropReset(){A.rcOcrChanged();ED.crop=[0,0,1,1];cropShow()},
   rcDel(el){if(!confirm('이 영수증을 삭제할까요?'))return;delete getW(V.week).rc?.[el.dataset.id];delete getW(V.week).sg;photoDel(el.dataset.id);A.clTouch();commit('weeks',V.week);render()},
   async rcView(el){const v=await photoGet(el.dataset.id);if(v)dlg(`<img src="${v}" alt="영수증" style="max-width:100%;display:block;margin:0 auto 12px"><div class="row"><span class="sp"></span><button class="btn sec" data-a="dclose">닫기</button></div>`)},
-  clF(el){S.settings.claim[el.dataset.f]=el.value.trim();A.clTouch();commit('settings');render()},
+  clF(el){
+    if(!V.admin)return;
+    if(el.dataset.f==='who'){
+      const id=activeProfile();if(!id){toast('이름을 구분하려면 로그아웃 후 관리자 비밀번호로 다시 들어와 주세요');return}
+      store.set(WHO_KEY,{...savedNames(),[id]:el.value.trim().slice(0,30)});
+    }else{S.settings.claim[el.dataset.f]=el.value.trim();commit('settings')}
+    A.clTouch();render()
+  },
   clDate(el){V.claimDate=el.value||today();A.clTouch();render()},
   sgEdit(){V.signEdit=!V.signEdit;render()},
   sgClear(){const c=$('#sg');c.getContext('2d').clearRect(0,0,c.width,c.height);V.signDirty=false},
@@ -1018,7 +1135,7 @@ Object.assign(A,{
     const t=document.createElement('canvas');t.width=e-a+17;t.height=f-b+17;t.getContext('2d').drawImage(c,a-8,b-8,t.width,t.height,0,0,t.width,t.height);
     store.set(signKey(),t.toDataURL('image/png'));V.signEdit=false;A.clTouch();render();toast('서명을 저장했습니다')},
   sgDel(){if(confirm('저장된 서명을 삭제할까요?')){localStorage.removeItem(signKey());A.clTouch();render()}},
-  clReq(){const d=V.week,w=getW(d);if(!S.settings.claim.who)return toast('청구인을 적어 주세요');w.sg={req:store.get(SIGN_KEY)||null,pos:S.settings.claim.signPos,date:V.claimDate||today(),reqAt:Date.now()};A.clTouch();commit('weeks',d);render();A.clReqSend()},
+  clReq(){const d=V.week,w=getW(d);const claim=claimData(d);if(!claim.who)return toast('청구인을 적어 주세요');w.sg={req:store.get(signKey())||null,pos:claim.signPos,date:V.claimDate||today(),reqAt:Date.now(),claim:{who:claim.who}};A.clTouch();commit('weeks',d);render();A.clReqSend()},
   async clReqSend(){const d=V.week,url=location.href.split('#')[0]+'#appr',text=`${md(d)} 주일애찬 지출결의서 결재 부탁드립니다. 아래 주소에서 ‘관리자’를 눌러 부서부장 비밀번호로 들어가 확인을 눌러 주세요.`;
     try{if(navigator.share)await navigator.share({title:'지출결의서 결재 요청',text,url});else{await navigator.clipboard.writeText(text+'\n'+url);toast('결재 요청 문구를 복사했습니다. 부장님께 붙여 보내 주세요')}}catch(e){toast('결재 요청을 저장했습니다')}},
   clReqCancel(){if(!confirm('결재 요청을 취소할까요?'))return;delete getW(V.week).sg;A.clTouch();commit('weeks',V.week);render()},
@@ -1027,7 +1144,7 @@ Object.assign(A,{
   async apNext(el){const d=el.dataset.d,url=location.href.split('#')[0]+'#appr',text=`${md(d)} 주일애찬 지출결의서가 부서부장 결재를 마쳤습니다. 아래 주소에서 ‘관리자’를 눌러 재무부장 비밀번호로 들어가 확인을 눌러 주세요.`;
     try{if(navigator.share)await navigator.share({title:'지출결의서 결재 요청',text,url});else{await navigator.clipboard.writeText(text+'\n'+url);toast('요청 문구를 복사했습니다. 재무부장님께 붙여 보내 주세요')}}catch(e){}},
   async apBuild(el){const d=el.dataset.d;toast('지출결의서를 만드는 중…');A.clTouch();try{const r=await buildClaim(d);V.pdf={...r,d,url:URL.createObjectURL(r.blob),name:`지출결의서-주일애찬-${d}.pdf`};render()}catch(e){toast('만들지 못했습니다: '+(e.message||e))}},
-  async clBuild(){const d=V.week;if(!S.settings.claim.who)return toast('청구인을 적어 주세요');toast('지출결의서를 만드는 중…');
+  async clBuild(){const d=V.week;if(!claimData(d).who)return toast('청구인을 적어 주세요');toast('지출결의서를 만드는 중…');
     try{const r=await buildClaim(d);V.pdf={...r,d,url:URL.createObjectURL(r.blob),name:`지출결의서-주일애찬-${d}.pdf`};render();toast('지출결의서를 만들었습니다')}catch(e){console.error(e);toast('만들지 못했습니다: '+(e.message||e))}},
   async clShare(){const f=new File([V.pdf.blob],V.pdf.name,{type:'application/pdf'});
     if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:V.pdf.name,text:md(V.pdf.d)+' 주일 식당 지출결의서입니다.'})}catch(e){}}
@@ -1035,8 +1152,137 @@ Object.assign(A,{
 });
 document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(el&&A[el.dataset.a])A[el.dataset.a](el,e)});
 document.addEventListener('change',e=>{const el=e.target.closest('[data-c]');if(el&&A[el.dataset.c])A[el.dataset.c](el,e)});
-document.addEventListener('input',e=>{if(e.target.id==='iq'){V.iq=e.target.value;ingFilter()}});
+document.addEventListener('input',e=>{if(e.target.id==='rd'&&ED)ED.dateEdited=true;if(e.target.id==='iq'){V.iq=e.target.value;ingFilter()}});
 document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id==='pw'){e.preventDefault();A.login()}if(e.target.id==='td'||e.target.id==='tq'){e.preventDefault();A.todoAdd()}if(e.target.classList.contains('dnm')){e.preventDefault();A.addDishName(e.target)}});
+/* Receipt OCR: the browser processes pixels locally; only static engine/model files are fetched. */
+(function (root) {
+  'use strict';
+  const canonical = s => s.replace(/[\s:：\-_.()[\]{}]/g, '').toUpperCase();
+  const numberRE = /(?<![\d,])(?:\d{1,3}(?:[,，]\s*\d{3})+|\d{1,9})(?![\d,])/g;
+  const money = m => Number(m.replace(/[,，\s]/g, ''));
+  const goodMoney = n => Number.isSafeInteger(n) && n > 0 && n <= 999999999;
+  const totalRules = [
+    [/^(실결제금액|최종결제금액|카드결제금액|현금결제금액|결제금액|결제합계|받을금액|청구금액|총결제금액|TOTALPAID|AMOUNTPAID|AMOUNTDUE|GRANDTOTAL)/, 4],
+    [/^(카드승인금액|카드승인액|승인금액|총합계금액|총금액|합계금액|총합계|결제액|지불금액|TOTALAMOUNT)/, 3],
+    [/^(합계|총액|TOTAL)/, 2]
+  ];
+  const excludeTotal = /^(소계|상품합계|물품합계|구매합계|과세|면세|공급가|부가세|세액|거스름|받은|할인|취소|포인트|VAT|TAX|CHANGE|SUBTOTAL|TENDER|REFUND)/;
+  const discount = /^(할인|총할인|회원할인|쿠폰할인|COUPON|DISCOUNT)/;
+  const meta = /^(상호|대표|주소|사업자|매장|연락처|전화|발행|거래|일자|일시|구매일|영수증|전표|승인|매출|카드|현금|할부|롯데|TEL|RECEIPT|DATE|TIME|CARD|CASH|포인트|적립|부가세|공급가|과세|면세|과세물품|면세물품|결제|받은|거스름|합계|총액|소계|AMOUNT|VAT|TAX|CHANGE)/;
+  function validDate(y, m, d) {
+    if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+    const dt = new Date(Date.UTC(y, m-1, d));
+    if (dt.getUTCMonth() !== m-1 || dt.getUTCDate() !== d) return '';
+    return y + '-' + String(m).padStart(2,'0') + '-' + String(d).padStart(2,'0');
+  }
+  function parseAechanReceipt(source) {
+    const lines = String(source || '').normalize('NFKC').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+    const candidates = [], discountRows = [], items = [], dates = new Set();
+    let header = -1, footer = Infinity;
+    for (let i=0; i<lines.length; i++) {
+      const line = lines[i], k=canonical(line);
+      if (/(상품명|품목명|ITEM|DESCRIPTION)/.test(k) && /(수량|단가|금액|QTY|PRICE)/.test(k)) header = i;
+      for (const match of line.matchAll(/\b(20\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)/g)) {
+        const value = validDate(+match[1],+match[2],+match[3]);
+        if (value) dates.add(value);
+      }
+      const isDiscount = discount.test(k);
+      const rule = !excludeTotal.test(k) && totalRules.find(([re]) => re.test(k));
+      if (rule || /^(공급가액|부가세|과세합계|면세합계|상품합계|소계|SUBTOTAL|VAT)/.test(k)) footer = Math.min(footer, i);
+      if (!rule && !isDiscount) continue;
+      const matches = [...line.matchAll(numberRE)];
+      let n = matches.length === 1 ? money(matches[0][0]) : null;
+      if (!matches.length && /^(?:[₩￦W$]\s*)?(?:\d{1,3}(?:[,，]\s*\d{3})+|\d{1,9})(?:\s*원)?$/.test(lines[i+1]||'')) n=money((lines[i+1].match(numberRE)||[])[0]||'');
+      if (!goodMoney(n) || (/[-−]\s*(?:[₩￦]\s*)?\d/.test(line) && !isDiscount)) continue;
+      // Split settlements may show card and cash components; don't treat these as a payable total.
+      if (rule && !/^(카드결제금액|현금결제금액)/.test(k)) candidates.push({n, rank:rule[1]});
+      if (isDiscount) discountRows.push(n);
+    }
+    for (let i=header+1; i<Math.min(footer, lines.length); i++) {
+      const line=lines[i], k=canonical(line);
+      if (meta.test(k) || discount.test(k) || excludeTotal.test(k) || /\d{2,4}\s*[-./:]\s*\d{2}/.test(line)) continue;
+      const matches=[...line.matchAll(numberRE)];
+      if (!matches.length) continue;
+      const last=matches.at(-1), amount=money(last[0]);
+      if (!goodMoney(amount) || amount < 10 || !/^\s*(?:원|[A-Z*])?\s*$/i.test(line.slice(last.index+last[0].length))) continue;
+      // A confirmed table header permits plain numeric totals; otherwise require a ₩/comma or separated price column.
+      if (header < 0 && !/[,，₩￦]/.test(last[0]) && !/\s{2,}\d/.test(line) && matches.length<2) continue;
+      let name=line.slice(0,last.index).trim().replace(/^(?:\*\s*|\d{1,3}[.)]?\s+|\d{8,14}\s+)+/,'');
+      name=name.replace(/(?:\s+\d[\d,，]*(?:\.\d+)?\s*(?:개|봉|EA)?){1,3}[\s₩￦]*$/i,'').replace(/\s+[₩￦-]$/,'').trim();
+      if (!/[가-힣A-Za-z]/.test(name) || name.length < 2 || name.length > 50 || meta.test(canonical(name))) continue;
+      items.push({name, amount});
+    }
+    const best=Math.max(0,...candidates.map(x=>x.rank));
+    const values=[...new Set(candidates.filter(x=>x.rank===best).map(x=>x.n))];
+    // "합계" can be the gross subtotal when a discount exists. Never guess the paid amount from net arithmetic.
+    const amount=values.length===1 && !(best<=2 && discountRows.length) ? values[0] : null;
+    const labels=[...new Set(items.map(x=>x.name))];
+    return {
+      desc: labels.length > 3 ? labels.slice(0,3).join(', ')+' 외 '+(labels.length-3)+'종' : labels.join(', '),
+      amount,
+      date: dates.size===1 ? [...dates][0] : '',
+      items
+    };
+  }
+
+  const cdn='https://cdn.jsdelivr.net/npm/';
+  const js=cdn+'tesseract.js@6.0.1/dist/';
+  let loader=null, worker=null, activeProgress=null, engineVersion=0;
+  const within = (promise, ms, label) => {
+    let timer;
+    return Promise.race([promise, new Promise((_,rej) => {timer=setTimeout(()=>rej(new Error(label)),ms);})]).finally(()=>clearTimeout(timer));
+  };
+  function loadTesseract() {
+    if (root.Tesseract?.createWorker) return Promise.resolve(root.Tesseract);
+    if (!loader) {
+      const script = root.document.createElement('script');
+      script.src=js+'tesseract.min.js'; script.async=true; script.crossOrigin='anonymous';
+      loader=within(new Promise((resolve,reject)=>{
+        script.onload=()=>root.Tesseract?.createWorker ? resolve(root.Tesseract) : reject(new Error('OCR engine unavailable'));
+        script.onerror=()=>reject(new Error('OCR library could not load'));
+        root.document.head.appendChild(script);
+      }),20000,'OCR library timeout').catch(error=>{script.remove();loader=null;throw error;});
+    }
+    return loader;
+  }
+  let queue=Promise.resolve();
+  function recognizeAechanReceipt(imageDataUrl, onProgress) {
+    if (typeof imageDataUrl!=='string' || !/^data:image\/(?:jpeg|png|webp);base64,/i.test(imageDataUrl)) {
+      return Promise.reject(new Error('Expected a local receipt image'));
+    }
+    const job=queue.then(async ()=>{
+      activeProgress=typeof onProgress==='function' ? onProgress : null;
+      if (activeProgress) activeProgress(0);
+      try {
+        if (!worker) {
+          const tess=await loadTesseract(), version=++engineVersion;
+          let fail;
+          const faults=new Promise((_,rej)=>{fail=rej;});
+          const boot=Promise.resolve(tess.createWorker(['kor','eng'],1,{
+            workerPath:js+'worker.min.js',
+            corePath:cdn+'tesseract.js-core@6.0.0',
+            logger:m=>{if(version===engineVersion && m.status==='recognizing text' && activeProgress) activeProgress(m.progress);},
+            errorHandler:e=>fail(e instanceof Error ? e : new Error(String(e)))
+          })).then(w=>{ if (version!==engineVersion) { Promise.resolve(w.terminate()).catch(()=>{}); throw new Error('OCR initialization expired'); } return w; });
+          worker=await within(Promise.race([boot,faults]),60000,'OCR initialization timeout');
+          await within(worker.setParameters({tessedit_pageseg_mode:'6', preserve_interword_spaces:'1', user_defined_dpi:'300'}),10000,'OCR settings timeout');
+        }
+        const recognized=await within(worker.recognize(imageDataUrl),45000,'OCR recognition timeout');
+        return parseAechanReceipt(recognized?.data?.text);
+      } catch (e) {
+        engineVersion++;
+        const failed=worker; worker=null;
+        if (failed) Promise.resolve(failed.terminate()).catch(()=>{});
+        throw e;
+      } finally { activeProgress=null; }
+    });
+    queue=job.catch(()=>{});
+    return job;
+  }
+  root.parseAechanReceipt=parseAechanReceipt;
+  root.recognizeAechanReceipt=recognizeAechanReceipt;
+})(globalThis);
+
 render();
 if(location.hash==='#appr'&&!V.role)A.mode();
 /* ───────── 홈 화면 설치 안내 ───────── */
