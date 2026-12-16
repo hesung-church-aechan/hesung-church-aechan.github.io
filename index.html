@@ -1186,12 +1186,13 @@ Object.assign(A,{
     try{
       const photo=await cropApply(e.img,e.crop.slice());
       if(!live())return;
-      if(String(S.settings.ocrKey||'').trim()){
+      if(!String(S.settings.ocrKey||'').trim()){e.aiErr='설정에 저장된 AI 키가 없음';toast('AI 키가 저장되어 있지 않아 기본 인식으로 읽습니다')}
+      else{
         node.textContent='AI로 영수증을 읽는 중…';
         try{const g=await geminiReceipt(photo);if(!live())return;
           const n=rcApply({...g,vendor:g.vendor?rcKnown(g.vendor):''}),sum=g.items.reduce((a,x)=>a+x.amount,0);
           node.textContent=n?`AI가 읽었습니다: 품목 ${n}개${g.amount?' · 금액 '+won(g.amount):''}${g.amount&&sum&&Math.round(sum)!==g.amount?' (품목 합계와 다릅니다)':''}. 사진과 대조해 주세요.`:'AI가 품목을 찾지 못했습니다. 금액과 품목을 확인해 주세요.';return}
-        catch(err){if(!live())return;e.aiErr=(err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI 인식 실패 ('+e.aiErr+'). 기본 인식으로 읽는 중…'}}
+        catch(err){if(!live())return;e.aiErr=(err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI 인식 실패 ('+e.aiErr+'). 기본 인식으로 읽는 중…';toast('AI 인식 실패: '+e.aiErr.slice(0,70))}}
       const result=await recognizeAechanReceipt(photo,progress=>{if(live()&&progress>0)node.textContent='사진을 읽는 중… '+Math.round(progress*100)+'%'});
       if(!live())return;
       e.items=(Array.isArray(result.items)?result.items:[]).slice(0,40).map(i=>({name:rcNm(i.name),amount:Number(i.amount)||0,qty:Number(i.qty)||''})).filter(i=>i.name);
