@@ -995,6 +995,9 @@ async function shrink(file){const src=await new Promise((res,rej)=>{const r=new 
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.75)}
 const rcs=d=>Object.entries(W(d).rc||{}).map(([id,r])=>({id,...r})).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(a.at||0)-(b.at||0));
 const signKey=()=>V.appr?'aechan-sign-'+V.ak:'aechan-sign-'+(activeProfile()||'unassigned');
+// 서명은 이 기기에 더해 계정별로 서버(설정)에도 보관해, 다른 기기에서 로그인해도 처음 저장한 서명이 기본으로 들어간다.
+const signSrvKey=()=>V.appr?'r_'+V.ak:(secured.uid?'u_'+secured.uid:null);
+const mySign=()=>store.get(signKey())||(signSrvKey()&&S.settings.signs?.[signSrvKey()])||null;
 function han(n){n=Math.round(n);if(!n)return'영';const dg='영일이삼사오육칠팔구',u=['','십','백','천'],b=['','만','억','조'];let o='',g=0;
   while(n>0){const c=n%10000;if(c){let s='';String(c).split('').reverse().forEach((ch,i)=>{if(ch!=='0')s=dg[+ch]+u[i]+s});o=s+b[g]+o}n=Math.floor(n/10000);g++}return o}
 const FONT='"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif';
@@ -1017,7 +1020,7 @@ function drawForm(x,ox,o){
   o.lines.forEach((l,i)=>{const y=664+i*25;if(l.bold){x.fillRect(ox+48,y-21,680,1)}T(l.a,50,y,18);T(l.b,128,y,18,'left',455);T(l.c,726,y,18,'right')});
 }
 async function buildClaim(d){
-  const c=claimData(d),list=rcs(d),total=list.reduce((a,r)=>a+(+r.amount||0),0),W_=1517,H_=1073,sgw=W(d).sg||{},sd=sgw.reqAt?sgw.req:store.get(signKey());
+  const c=claimData(d),list=rcs(d),total=list.reduce((a,r)=>a+(+r.amount||0),0),W_=1517,H_=1073,sgw=W(d).sg||{},sd=sgw.reqAt?sgw.req:mySign();
   const tpl=await loadImg(TPL),sign=sd?await loadImg(sd):null,sign2=sgw.appr?await loadImg(sgw.appr):null,sign3=sgw.fin?await loadImg(sgw.fin):null,cv=()=>{const c=document.createElement('canvas');c.width=W_;c.height=H_;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W_,H_);return[c,x]};
   const sh=s=>{const p=pd(s);return (p.getMonth()+1)+'/'+p.getDate()};
   const who=offs(d).map(o=>o.name+(o.memo?' / '+o.memo:'')).join(', ');
@@ -1072,7 +1075,7 @@ function afterRender(){ingFilter();
 const pdfBtns=()=>`<p>${V.pdf.pages}쪽 · 청구 ${won(V.pdf.total)} · 영수증 ${V.pdf.count}건${V.pdf.noPhoto?` (사진 없는 ${V.pdf.noPhoto}건은 내역에만 기재)`:''}</p><div class="row" style="margin-top:10px"><button class="btn" data-a="clShare">사무실에 보내기</button><a class="btn sec" href="${V.pdf.url}" download="${esc(V.pdf.name)}" style="text-decoration:none">내려받기</a><a class="btn sec" href="${V.pdf.url}" target="_blank" rel="noopener" style="text-decoration:none">미리보기</a></div>`;
 const signPad=(sg,help)=>sg&&!V.signEdit?`<div class="row"><img src="${sg}" alt="저장된 서명" style="height:70px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px"><span class="sp"></span><button class="btn sec sm" data-a="sgEdit">다시 쓰기</button><button class="btn warn sm" data-a="sgDel">삭제</button></div>`:`<p class="sub">${help}</p><canvas id="sg" width="640" height="240" style="width:100%;max-width:480px;border:1px dashed #9a94a8;border-radius:10px;background:#fff;touch-action:none;margin:8px 0;display:block"></canvas><div class="row"><button class="btn sec sm" data-a="sgClear">지우기</button><button class="btn sm" data-a="sgSave">서명 저장</button>${sg?'<button class="btn sec sm" data-a="sgEdit">취소</button>':''}</div>`;
 VIEW.appr=()=>{
-  const k=V.ak,me=AK[k],sg=store.get('aechan-sign-'+k),ds_=Object.keys(S.weeks).filter(d=>S.weeks[d].sg?.reqAt).sort().reverse();
+  const k=V.ak,me=AK[k],sg=store.get('aechan-sign-'+k)||S.settings.signs?.['r_'+k]||null,ds_=Object.keys(S.weeks).filter(d=>S.weeks[d].sg?.reqAt).sort().reverse();
   let h=!V.appr?'<div class="note">결재 현황입니다. 결재는 부서부장·재무부장 비밀번호로 들어온 기기에서만 할 수 있습니다.</div>':`<div class="row" style="margin-bottom:10px"><span class="sp"></span><a class="btn sec sm" href="manual.pdf" target="_blank" rel="noopener" style="text-decoration:none">📖 사용 설명서</a><button class="btn sec sm" data-a="logout">이 기기에서 로그아웃</button></div><div class="card"><h3>${me} 서명</h3>${signPad(sg,`처음 한 번만 아래 칸에 서명해 저장해 두세요. 다음부터는 ‘확인’만 누르면 이 서명이 결의서 ${me} 칸에 들어갑니다.`)}</div>`;
   if(!ds_.length)return h+'<p class="empty">결재를 기다리는 지출결의서가 없습니다.</p>';
   const st=(w,x)=>w.sg[x]?`<span class="tag g">${AK[x]} 완료</span>`:`<span class="tag r">${AK[x]} 대기</span>`;
@@ -1155,7 +1158,7 @@ function rcApply(r){const e=ED;if(!e)return 0;
   e.descManual=false;rcRefresh();return items.length}
 VIEW.claim=()=>{
   const o=curYm(),su=sundays(o.y,o.m);if(!su.includes(V.week))V.week=su.find(d=>d>=today())||su.at(-1);
-  const d=V.week,w=W(d),L=rcs(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),c=claimData(d),sg=store.get(signKey());
+  const d=V.week,w=W(d),L=rcs(d),total=L.reduce((a,r)=>a+(+r.amount||0),0),c=claimData(d),sg=mySign();
   let bought=0;for(const k in w.buy)if(w.buy[k].done)bought+=w.buy[k].qty*w.buy[k].price;
   if(V.pdf&&V.pdf.d!==d){URL.revokeObjectURL(V.pdf.url);V.pdf=null}
   const f=(k,l,ph='')=>`<label class="f">${l}<input type="text" value="${esc(c[k])}" data-c="clF" data-f="${k}" placeholder="${ph}"></label>`,sel=(k,l,ops)=>`<label class="f">${l}<select data-c="clF" data-f="${k}">${ops.map(v=>`<option ${v===c[k]?'selected':''}>${v}</option>`).join('')}</select></label>`;
@@ -1275,13 +1278,13 @@ Object.assign(A,{
   sgSave(){if(!V.signDirty)return toast('먼저 서명을 그려 주세요');const c=$('#sg'),x=c.getContext('2d'),px=x.getImageData(0,0,c.width,c.height).data;let a=c.width,b=c.height,e=0,f=0;
     for(let y=0;y<c.height;y++)for(let i=0;i<c.width;i++)if(px[(y*c.width+i)*4+3]>20){if(i<a)a=i;if(i>e)e=i;if(y<b)b=y;if(y>f)f=y}
     const t=document.createElement('canvas');t.width=e-a+17;t.height=f-b+17;t.getContext('2d').drawImage(c,a-8,b-8,t.width,t.height,0,0,t.width,t.height);
-    store.set(signKey(),t.toDataURL('image/png'));V.signEdit=false;A.clTouch();render();toast('서명을 저장했습니다')},
-  sgDel(){if(confirm('저장된 서명을 삭제할까요?')){localStorage.removeItem(signKey());A.clTouch();render()}},
-  clReq(){const d=V.week,w=getW(d);const claim=claimData(d);if(!claim.who)return toast('청구인을 적어 주세요');w.sg={req:store.get(signKey())||null,pos:claim.signPos,date:V.claimDate||today(),reqAt:Date.now(),claim:{who:claim.who}};A.clTouch();commit('weeks',d);render();A.clReqSend()},
+    const png=t.toDataURL('image/png');store.set(signKey(),png);{const sk=signSrvKey();if(sk){(S.settings.signs=S.settings.signs||{})[sk]=png;commit('settings')}}V.signEdit=false;A.clTouch();render();toast('서명을 저장했습니다')},
+  sgDel(){if(confirm('저장된 서명을 삭제할까요?')){localStorage.removeItem(signKey());{const sk=signSrvKey();if(sk&&S.settings.signs?.[sk]){delete S.settings.signs[sk];commit('settings')}}A.clTouch();render()}},
+  clReq(){const d=V.week,w=getW(d);const claim=claimData(d);if(!claim.who)return toast('청구인을 적어 주세요');w.sg={req:mySign()||null,pos:claim.signPos,date:V.claimDate||today(),reqAt:Date.now(),claim:{who:claim.who}};A.clTouch();commit('weeks',d);render();A.clReqSend()},
   async clReqSend(){const d=V.week,url=location.href.split('#')[0]+'#appr',text=`${md(d)} 주일애찬 지출결의서 결재 부탁드립니다. 아래 주소에서 ‘관리자’를 눌러 부서부장 비밀번호로 들어가 확인을 눌러 주세요.`;
     try{if(navigator.share)await navigator.share({title:'지출결의서 결재 요청',text,url});else{await navigator.clipboard.writeText(text+'\n'+url);toast('결재 요청 문구를 복사했습니다. 부장님께 붙여 보내 주세요')}}catch(e){toast('결재 요청을 저장했습니다')}},
   clReqCancel(){if(!confirm('결재 요청을 취소할까요?'))return;delete getW(V.week).sg;A.clTouch();commit('weeks',V.week);render()},
-  apOk(el){const d=el.dataset.d,k=V.ak,sg=store.get('aechan-sign-'+k);if(!sg){scrollTo(0,0);return toast('먼저 위에서 서명을 저장해 주세요')}const w=getW(d);if(!w.sg?.reqAt||(k==='fin'&&!w.sg.appr))return;w.sg[k]=sg;w.sg[k+'At']=Date.now();A.clTouch();commit('weeks',d);render();toast('결재했습니다. 서명이 결의서에 들어갑니다')},
+  apOk(el){const d=el.dataset.d,k=V.ak,sg=store.get('aechan-sign-'+k)||S.settings.signs?.['r_'+k]||null;if(!sg){scrollTo(0,0);return toast('먼저 위에서 서명을 저장해 주세요')}const w=getW(d);if(!w.sg?.reqAt||(k==='fin'&&!w.sg.appr))return;w.sg[k]=sg;w.sg[k+'At']=Date.now();A.clTouch();commit('weeks',d);render();toast('결재했습니다. 서명이 결의서에 들어갑니다')},
   apUndo(el){const w=getW(el.dataset.d),k=V.ak;if(k==='appr'&&w.sg.fin)return toast('재무부장 결재가 끝나 취소할 수 없습니다');if(!confirm('결재를 취소할까요?'))return;delete w.sg[k];delete w.sg[k+'At'];A.clTouch();commit('weeks',el.dataset.d);render()},
   async apNext(el){const d=el.dataset.d,url=location.href.split('#')[0]+'#appr',text=`${md(d)} 주일애찬 지출결의서가 부서부장 결재를 마쳤습니다. 아래 주소에서 ‘관리자’를 눌러 재무부장 비밀번호로 들어가 확인을 눌러 주세요.`;
     try{if(navigator.share)await navigator.share({title:'지출결의서 결재 요청',text,url});else{await navigator.clipboard.writeText(text+'\n'+url);toast('요청 문구를 복사했습니다. 재무부장님께 붙여 보내 주세요')}}catch(e){}},
