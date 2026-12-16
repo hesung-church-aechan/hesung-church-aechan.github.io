@@ -955,7 +955,7 @@ const A={
   recApply(el){const ds=el.dataset.d?[el.dataset.d]:Object.keys(V.rec.w);if(ds.some(d=>W(d).dishes.length)&&!confirm('이미 짜 둔 식단을 추천 식단으로 바꿀까요?'))return;
     ds.forEach(d=>{getW(d).dishes=[...V.rec.w[d].dishes];commit('weeks',d)});toast('식단에 넣었습니다');if(!el.dataset.d){V.ym.plan=curYm();V.tab='plan'}render()},
   // 설정
-  setF(el){const f=el.dataset.f;S.settings[f]=el.type==='number'?+el.value||0:el.value.trim();if(f==='slots')S.settings.slots=Math.min(5,Math.max(1,S.settings.slots));commit('settings');render()},
+  setF(el){const f=el.dataset.f;S.settings[f]=el.type==='number'?+el.value||0:el.value.trim();if(f==='ocrKey')window.HesungAI?.set(S.settings.ocrKey);if(f==='slots')S.settings.slots=Math.min(5,Math.max(1,S.settings.slots));commit('settings');render()},
   async pin(){await changeBuiltInPin('np','pin','관리자')},
   async pin2(){await changeBuiltInPin('np2','apprPin','부장')},
   async pin3(){await changeBuiltInPin('np3','finPin','재무부장')},
@@ -1606,6 +1606,35 @@ window.HesungLegacyReady=true;
   root.recognizeAechanReceipt=recognizeAechanReceipt;
 })(globalThis);
 </script>
+<script>/* 영수증 AI 인식(Gemini 무료 키). 애찬 설정의 키를 이 기기에도 보관해 관리부에서 같이 쓴다. */
+(function(root){
+  const KEY='hesung-ai-key',BASE='https://generativelanguage.googleapis.com/v1beta/',MODELS=['gemini-flash-lite-latest','gemini-flash-latest','gemini-2.5-flash-lite'];
+  const key=()=>{try{return String(localStorage.getItem(KEY)||'').trim()}catch(e){return''}};
+  const set=k=>{try{k=String(k||'').trim();k?localStorage.setItem(KEY,k):localStorage.removeItem(KEY)}catch(e){}};
+  async function call(path,k,body){const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),25000);let r;
+    try{r=await fetch(BASE+path,{signal:ac.signal,method:body?'POST':'GET',headers:{'x-goog-api-key':k,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})}
+    catch(e){const x=new Error(e.name==='AbortError'?'응답이 너무 늦음':'연결 실패');x.status=0;throw x}finally{clearTimeout(tm)}
+    const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(String(j?.error?.message||('HTTP '+r.status)).slice(0,160));e.status=r.status;throw e}return j}
+  async function models(k){const j=await call('models?pageSize=200',k);return(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/flash/i.test(m.name)&&!/image|tts|audio|live|embed|thinking|exp|omni|transcribe/i.test(m.name)).map(m=>m.name.replace(/^models\//,'')).sort((a,b)=>(/preview/.test(a)-/preview/.test(b))||(/lite/.test(b)-/lite/.test(a))||(a<b?1:-1))}
+  function shrink(src){return new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,1600/Math.max(im.width,im.height));if(k>=1)return res(src);const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.85))};im.onerror=()=>res(src);im.src=src})}
+  async function read(src,onTry){const k=key();if(!k)throw Object.assign(new Error('키 없음'),{status:-1});
+    src=await shrink(src);const m=/^data:(image\/[a-z]+);base64,(.+)$/.exec(src||'');if(!m)throw new Error('사진 형식');
+    const prompt='이 사진은 한국 영수증입니다. 다음 JSON 하나로만 답하세요.\n{"vendor":"상호명((주)·주식회사 표기는 빼고)","date":"YYYY-MM-DD (거래일 또는 출력일. 26-12-12는 2026-12-12)","amount":결제 합계 금액(숫자),"items":[{"name":"품목명(앞의 순번·*·바코드는 빼고)","qty":수량(숫자),"price":단가(숫자),"amount":품목 금액(숫자)}]}\n영수증에 적힌 그대로 읽고, 읽을 수 없는 값은 null로 두세요. 할인·포인트 줄은 품목에 넣지 마세요.';
+    const body={contents:[{parts:[{text:prompt},{inlineData:{mimeType:m[1],data:m[2]}}]}],generationConfig:{responseMimeType:'application/json',temperature:0}};
+    const num=v=>{const x=typeof v==='string'?Number(v.replace(/[^\d.]/g,'')):Number(v);return Number.isFinite(x)&&x>0?x:null};
+    let last=new Error('사용할 수 있는 모델을 찾지 못했습니다'),list=[...MODELS],tried=new Set(),found=false,used=0;
+    for(let i=0;i<list.length&&used<3&&i<12;i++){const md=list[i];if(tried.has(md))continue;tried.add(md);if(onTry)onTry(used+1);
+      let j=null;for(let t=0;t<2&&!j;t++){try{j=await call('models/'+md+':generateContent',k,body)}catch(e){last=e;if(![0,404,429,500,502,503,504].includes(e.status||0))throw e;if([0,503,504].includes(e.status||0)&&t===0){await new Promise(r=>setTimeout(r,1500));continue}break}}
+      if(!j){if(last.status!==404)used++;if(!found){found=true;try{list.push(...await models(k))}catch(_){}}continue}
+      const o=JSON.parse((j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').replace(/^\s*```(?:json)?|```\s*$/g,''));
+      const vendor=String(o.vendor||'').replace(/\(\s*주\s*\)|㈜|주식회사/g,'').trim(),items=(Array.isArray(o.items)?o.items:[]).map(i=>({name:String(i?.name||'').replace(/^[*\s]+/,'').trim(),qty:num(i?.qty)||'',price:num(i?.price)||'',amount:Math.round(num(i?.amount)||0)})).filter(i=>i.name);
+      const names=[...new Set(items.map(i=>i.name))].join(', ');
+      return{vendor,items,date:/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:'',amount:num(o.amount)?Math.round(num(o.amount)):null,desc:((vendor?vendor+' · ':'')+names).trim()}}
+    throw last}
+  const why=e=>(!e.status||[500,502,503,504].includes(e.status)?'구글 AI가 붐비거나 연결이 끊김':e.status===429?'무료 사용량 초과':[400,401,403].includes(e.status)?'키 문제':'오류')+(e.status>0?' '+e.status:'');
+  root.HesungAI={key,set,read,why};
+})(window);
+</script>
 <script>/* 관리부 지출결의: local-only files, editable OCR, and print/PDF. */
 (function(global) {
   'use strict';
@@ -1709,6 +1738,7 @@ window.HesungLegacyReady=true;
       const empty=workflow?(actor?.role==='head'?'확인할 결의서가 아직 없습니다.':actor?.role==='print'?'결재 완료된 결의서가 아직 없습니다.':'이 계정으로 제출한 결의서가 아직 없습니다.'):'아직 등록한 지출결의서가 없습니다.';
       shell('<div class="panel"><div class="row mv-bar"><h2>지출결의서</h2>'+(writable(null,actor)?btn('new','새 결의서','primary'):'')+'</div>'+
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+(list.length?'': '<p class="muted">'+empty+'</p>')+'</div>'+
+        (writable(null,actor)?'<div class="panel"><div class="row mv-bar"><b>영수증 AI 자동 인식</b><span class="muted">'+(global.HesungAI?.key()?'이 기기에 키가 있습니다':'이 기기에 키가 없습니다 (애찬 설정에 넣은 키와 같은 키를 넣으세요)')+'</span></div><div class="row"><input type="password" data-mv-aikey placeholder="Gemini API 키" autocomplete="off" style="flex:1;min-width:0">'+btn('aikey','저장')+(global.HesungAI?.key()?btn('aikey-del','지우기'):'')+'</div></div>':'')+
         list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+'</article>').join(''));
     }
     const f=(label,key,val='',opts={})=>'<label class="mv-f '+(opts.wide?'mv-wide':'')+'">'+label+'<input '+(opts.required?'required ':'')+'type="'+(opts.type||'text')+'" '+(opts.extra||'')+' data-mv-f="'+key+'" value="'+esc(val)+'"></label>';
@@ -1782,6 +1812,14 @@ window.HesungLegacyReady=true;
       try {
         const src=imageUrl(x.dataUrl||await ctx.getPhoto(x.photoId,draft?.id));
         if(!src)throw new Error('첨부 사진 없음');
+        if(global.HesungAI?.key()){
+          try{const g=await global.HesungAI.read(src,n=>{if(current())messageOn(x,'AI로 영수증을 읽는 중…'+(n>1?' (다시 시도 '+n+'/3)':''))});
+            if(!current())return;
+            const names=String(g.desc||'').slice(0,240);if(names)updateOCR(x,'desc',names);if(validAmount(g.amount))updateOCR(x,'amount',g.amount);if(validDate(g.date))updateOCR(x,'date',g.date);updateSum();
+            messageOn(x,names&&validAmount(g.amount)?'AI가 구입처·품목·금액을 읽었습니다. 영수증과 대조해 주세요.':'AI가 일부만 읽었습니다. 비어 있는 항목은 직접 적어 주세요.');
+          }catch(err){if(current())messageOn(x,'AI가 지금 응답하지 않습니다 ('+global.HesungAI.why(err)+'). 잠시 뒤 ‘사진 다시 읽기’를 누르거나 직접 적어 주세요.')}
+          return;
+        }
         const out=await global.recognizeAechanReceipt(src,progress=>{
           if(current()&&Number.isFinite(progress))messageOn(x,'영수증 읽는 중… '+Math.min(100,Math.round(progress*100))+'%');
         });
@@ -1927,6 +1965,8 @@ window.HesungLegacyReady=true;
       else if(action==='edit')start(id);
       else if(action==='view')showView(lookup(id));
       else if(action==='list')showList();
+      else if(action==='aikey'){const v=host.querySelector('[data-mv-aikey]')?.value.trim();if(!v){showList('키를 붙여넣은 뒤 저장을 눌러 주세요.');return}global.HesungAI?.set(v);showList('AI 키를 이 기기에 저장했습니다.');}
+      else if(action==='aikey-del'){global.HesungAI?.set('');showList('이 기기의 AI 키를 지웠습니다.');}
       else if(action==='cancel'&&(!draft||global.confirm('저장하지 않은 변경을 버리고 닫을까요?')))showList();
       else if(action==='manual'&&draft){draft.items.push(blankItem());drawItems();}
       else if(action==='remove-item'&&x){x.seq=++itemSeq;draft.items=draft.items.filter(item=>item!==x);drawItems();}
@@ -2465,6 +2505,7 @@ async function configureUser(user){
       get(ref(db,'management_v1/socialProfiles/'+user.uid))
     ]);
     const value=social.status==='fulfilled'?social.value.val():null;
+    try{const k=value?.settings?.ocrKey;if(k&&window.HesungAI&&!window.HesungAI.key())window.HesungAI.set(k)}catch(_){}
     const found=profile.status==='fulfilled'?profile.value.val():null;
     const isOwner=owner.status==='fulfilled';
     const team=socialProfile.status==='fulfilled'?socialProfile.value.val():null;
