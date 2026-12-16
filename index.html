@@ -1230,6 +1230,10 @@ document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id
         const value = validDate(+match[1],+match[2],+match[3]);
         if (value) dates.add(value);
       }
+      for (const match of line.matchAll(/(?<![\d-])(\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?![\d-])/g)) {
+        const value = validDate(2000+(+match[1]),+match[2],+match[3]);
+        if (value) dates.add(value);
+      }
       const isDiscount = discount.test(k);
       const rule = !excludeTotal.test(k) && totalRules.find(([re]) => re.test(k));
       if (rule || /^(공급가액|부가세|과세합계|면세합계|상품합계|소계|SUBTOTAL|VAT)/.test(k)) footer = Math.min(footer, i);
@@ -1242,10 +1246,12 @@ document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id
       if (rule && !/^(카드결제금액|현금결제금액)/.test(k)) candidates.push({n, rank:rule[1]});
       if (isDiscount) discountRows.push(n);
     }
+    let prevName=null;
     for (let i=header+1; i<Math.min(footer, lines.length); i++) {
       const line=lines[i], k=canonical(line);
       if (meta.test(k) || discount.test(k) || excludeTotal.test(k) || /\d{2,4}\s*[-./:]\s*\d{2}/.test(line)) continue;
       const matches=[...line.matchAll(numberRE)];
+      { const t0=line.replace(/^(?:\*\s*|\d{1,3}[.)]?\s+)+/,'').replace(/\s+\d[\d.,]*.*$/,'').trim(); const priced=matches.some(m=>/[,，]/.test(m[0])&&money(m[0])>=10); if (/[가-힣]{2,}/.test(t0)&&!priced) prevName=t0; }
       if (!matches.length) continue;
       const last=matches.at(-1), amount=money(last[0]);
       if (!goodMoney(amount) || amount < 10 || !/^\s*(?:원|[A-Z*])?\s*$/i.test(line.slice(last.index+last[0].length))) continue;
@@ -1253,16 +1259,18 @@ document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id
       if (header < 0 && !/[,，₩￦]/.test(last[0]) && !/\s{2,}\d/.test(line) && matches.length<2) continue;
       let name=line.slice(0,last.index).trim().replace(/^(?:\*\s*|\d{1,3}[.)]?\s+|\d{8,14}\s+)+/,'');
       name=name.replace(/(?:\s+\d[\d,，]*(?:\.\d+)?\s*(?:개|봉|EA)?){1,3}[\s₩￦]*$/i,'').replace(/\s+[₩￦-]$/,'').trim();
+      if (!/[가-힣A-Za-z]/.test(name) && prevName) name=prevName;
       if (!/[가-힣A-Za-z]/.test(name) || name.length < (header>=0?1:2) || name.length > 50 || meta.test(canonical(name))) continue;
-      items.push({name, amount});
+      items.push({name, amount}); prevName=null;
     }
     let vendor='';
     for (const l of lines.slice(0,8)) { const m=l.match(/^(?:상\s*호|매\s*장\s*명?|가맹점명?|회사명)\s*[:：]?\s*(.+)$/); if (m && m[1].trim().length>=2) { vendor=m[1].trim(); break; } }
-    if (!vendor) for (const l of lines.slice(0,4)) { const k=canonical(l); if (/[가-힣A-Za-z]/.test(l) && l.length>=2 && l.length<=30 && !meta.test(k) && !/\d{2,4}\s*[-./:]\s*\d{2}/.test(l) && !/[\d*]{3,}/.test(l) && !/^[\d₩￦\-\s]+$/.test(l)) { vendor=l.replace(/[*\[\]()]+/g,' ').trim(); break; } }
+    if (!vendor) for (const l0 of lines.slice(0,4)) { const l=l0.split(/\s{2,}/)[0].replace(/[|!\\\/]+/g,'').replace(/\s+/g,' ').trim(); const k=canonical(l); if (/[가-힣A-Za-z]/.test(l) && l.length>=2 && l.length<=30 && !meta.test(k) && !/\d{2,4}\s*[-./:]\s*\d{2}/.test(l) && !/[\d*]{3,}/.test(l) && !/^[\d₩￦\-\s]+$/.test(l)) { vendor=l.replace(/[*\[\]()]+/g,' ').trim(); break; } }
     const best=Math.max(0,...candidates.map(x=>x.rank));
     const values=[...new Set(candidates.filter(x=>x.rank===best).map(x=>x.n))];
     // "합계" can be the gross subtotal when a discount exists. Never guess the paid amount from net arithmetic.
-    const amount=values.length===1 && !(best<=2 && discountRows.length) ? values[0] : null;
+    const itemSum=items.reduce((a,x)=>a+x.amount,0);
+    const amount=values.length===1 && !(best<=2 && discountRows.length) ? values[0] : (items.length>=2 && goodMoney(itemSum) && itemSum>=1000 && items.every(x=>/^[가-힣(]/.test(x.name)) ? itemSum : null);
     const labels=[...new Set(items.map(x=>x.name))];
     return {
       desc: labels.length > 3 ? labels.slice(0,3).join(', ')+' 외 '+(labels.length-3)+'종' : labels.join(', '),
@@ -1391,6 +1399,10 @@ window.HesungLegacyReady=true;
         const value = validDate(+match[1],+match[2],+match[3]);
         if (value) dates.add(value);
       }
+      for (const match of line.matchAll(/(?<![\d-])(\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})(?![\d-])/g)) {
+        const value = validDate(2000+(+match[1]),+match[2],+match[3]);
+        if (value) dates.add(value);
+      }
       const isDiscount = discount.test(k);
       const rule = !excludeTotal.test(k) && totalRules.find(([re]) => re.test(k));
       if (rule || /^(공급가액|부가세|과세합계|면세합계|상품합계|소계|SUBTOTAL|VAT)/.test(k)) footer = Math.min(footer, i);
@@ -1403,10 +1415,12 @@ window.HesungLegacyReady=true;
       if (rule && !/^(카드결제금액|현금결제금액)/.test(k)) candidates.push({n, rank:rule[1]});
       if (isDiscount) discountRows.push(n);
     }
+    let prevName=null;
     for (let i=header+1; i<Math.min(footer, lines.length); i++) {
       const line=lines[i], k=canonical(line);
       if (meta.test(k) || discount.test(k) || excludeTotal.test(k) || /\d{2,4}\s*[-./:]\s*\d{2}/.test(line)) continue;
       const matches=[...line.matchAll(numberRE)];
+      { const t0=line.replace(/^(?:\*\s*|\d{1,3}[.)]?\s+)+/,'').replace(/\s+\d[\d.,]*.*$/,'').trim(); const priced=matches.some(m=>/[,，]/.test(m[0])&&money(m[0])>=10); if (/[가-힣]{2,}/.test(t0)&&!priced) prevName=t0; }
       if (!matches.length) continue;
       const last=matches.at(-1), amount=money(last[0]);
       if (!goodMoney(amount) || amount < 10 || !/^\s*(?:원|[A-Z*])?\s*$/i.test(line.slice(last.index+last[0].length))) continue;
@@ -1414,16 +1428,18 @@ window.HesungLegacyReady=true;
       if (header < 0 && !/[,，₩￦]/.test(last[0]) && !/\s{2,}\d/.test(line) && matches.length<2) continue;
       let name=line.slice(0,last.index).trim().replace(/^(?:\*\s*|\d{1,3}[.)]?\s+|\d{8,14}\s+)+/,'');
       name=name.replace(/(?:\s+\d[\d,，]*(?:\.\d+)?\s*(?:개|봉|EA)?){1,3}[\s₩￦]*$/i,'').replace(/\s+[₩￦-]$/,'').trim();
+      if (!/[가-힣A-Za-z]/.test(name) && prevName) name=prevName;
       if (!/[가-힣A-Za-z]/.test(name) || name.length < (header>=0?1:2) || name.length > 50 || meta.test(canonical(name))) continue;
-      items.push({name, amount});
+      items.push({name, amount}); prevName=null;
     }
     let vendor='';
     for (const l of lines.slice(0,8)) { const m=l.match(/^(?:상\s*호|매\s*장\s*명?|가맹점명?|회사명)\s*[:：]?\s*(.+)$/); if (m && m[1].trim().length>=2) { vendor=m[1].trim(); break; } }
-    if (!vendor) for (const l of lines.slice(0,4)) { const k=canonical(l); if (/[가-힣A-Za-z]/.test(l) && l.length>=2 && l.length<=30 && !meta.test(k) && !/\d{2,4}\s*[-./:]\s*\d{2}/.test(l) && !/[\d*]{3,}/.test(l) && !/^[\d₩￦\-\s]+$/.test(l)) { vendor=l.replace(/[*\[\]()]+/g,' ').trim(); break; } }
+    if (!vendor) for (const l0 of lines.slice(0,4)) { const l=l0.split(/\s{2,}/)[0].replace(/[|!\\\/]+/g,'').replace(/\s+/g,' ').trim(); const k=canonical(l); if (/[가-힣A-Za-z]/.test(l) && l.length>=2 && l.length<=30 && !meta.test(k) && !/\d{2,4}\s*[-./:]\s*\d{2}/.test(l) && !/[\d*]{3,}/.test(l) && !/^[\d₩￦\-\s]+$/.test(l)) { vendor=l.replace(/[*\[\]()]+/g,' ').trim(); break; } }
     const best=Math.max(0,...candidates.map(x=>x.rank));
     const values=[...new Set(candidates.filter(x=>x.rank===best).map(x=>x.n))];
     // "합계" can be the gross subtotal when a discount exists. Never guess the paid amount from net arithmetic.
-    const amount=values.length===1 && !(best<=2 && discountRows.length) ? values[0] : null;
+    const itemSum=items.reduce((a,x)=>a+x.amount,0);
+    const amount=values.length===1 && !(best<=2 && discountRows.length) ? values[0] : (items.length>=2 && goodMoney(itemSum) && itemSum>=1000 && items.every(x=>/^[가-힣(]/.test(x.name)) ? itemSum : null);
     const labels=[...new Set(items.map(x=>x.name))];
     return {
       desc: labels.length > 3 ? labels.slice(0,3).join(', ')+' 외 '+(labels.length-3)+'종' : labels.join(', '),
