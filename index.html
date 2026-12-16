@@ -1092,7 +1092,7 @@ function rcRefresh(full=true){const e=ED;if(!e)return;if(full){const box=$('#rc-
   const sum=(e.items||[]).reduce((a,x)=>a+(+x.amount||0),0),ra=$('#ra'),rs=$('#rs'),rv=$('#rv');
   if(ra&&!e.amtManual&&sum>0&&(!ra.value||e.amtAuto)){ra.value=String(Math.round(sum));e.amtAuto=true}
   if(rs&&!e.descManual){const names=[...new Set((e.items||[]).map(x=>rcNm(x.name)).filter(Boolean))],v=rcNm(rv?.value);const t=((v?v+' · ':'')+names.join(', ')).slice(0,100).trim();if(t)rs.value=t}
-  const sm=$('#rc-sum');if(sm){const amt=+(ra?.value||0);sm.innerHTML=sum?`품목 합계 ${won(sum)}${amt&&Math.round(amt)!==Math.round(sum)?` <span class="neg">(영수증 금액과 ${won(Math.abs(amt-sum))} 차이)</span>`:amt?' (영수증 금액과 일치)':''}`:''}}
+  const sm=$('#rc-sum');if(sm){const amt=+(ra?.value||0);sm.innerHTML=sum?`품목 합계 ${won(sum)}${e.amtAuto?' (금액 칸을 품목 합계로 채웠습니다. 영수증 합계와 확인해 주세요)':amt&&Math.round(amt)!==Math.round(sum)?` <span class="neg">(영수증 금액과 ${won(Math.abs(amt-sum))} 차이)</span>`:amt?' (영수증 금액과 일치)':''}`:''}}
 function rcRecord(e,photoFlag,at){const date=$('#rd').value,vendor=rcNm($('#rv').value).slice(0,40),amount=Number($('#ra').value);
   const items=(e.items||[]).map(x=>{const name=rcNm(x.name).slice(0,40),q=Number(x.qty),a=Math.round(Number(x.amount)||0);return name?{name,amount:a,...(q>0?{qty:q}:{})}:null}).filter(Boolean).slice(0,40);
   let desc=$('#rs').value.trim();if(!desc)desc=((vendor?vendor+' · ':'')+items.map(x=>x.name).join(', ')).trim();
@@ -1122,7 +1122,8 @@ async function geminiReceipt(dataUrl){const key=String(S.settings.ocrKey||'').tr
   const num=v=>{const x=typeof v==='string'?Number(v.replace(/[^\d.]/g,'')):Number(v);return Number.isFinite(x)&&x>0?x:null};
   let last=new Error('사용할 수 있는 모델을 찾지 못했습니다'),tried=new Set(),list=[...GEM_MODELS],found=false;
   for(let i=0;i<list.length&&i<8;i++){const model=list[i];if(tried.has(model))continue;tried.add(model);
-    let j;try{j=await gemFetch('models/'+model+':generateContent',key,body)}catch(e){if(e.status===404){last=e;if(!found){found=true;try{list.push(...(await gemModels(key)))}catch(_){}}continue}throw e}
+    let j=null;for(let tryN=0;tryN<2&&!j;tryN++){try{j=await gemFetch('models/'+model+':generateContent',key,body)}catch(e){last=e;if(![404,429,500,503].includes(e.status))throw e;if(e.status===503&&tryN===0){await new Promise(r=>setTimeout(r,1500));continue}break}}
+    if(!j){if(!found){found=true;try{list.push(...(await gemModels(key)))}catch(_){}}continue}
     const t=(j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').replace(/^\s*```(?:json)?|```\s*$/g,'');const o=JSON.parse(t);
     return{vendor:String(o.vendor||'').trim(),date:/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:'',amount:num(o.amount)?Math.round(num(o.amount)):null,
       items:(Array.isArray(o.items)?o.items:[]).map(i=>({name:String(i?.name||'').trim(),qty:num(i?.qty)||'',price:num(i?.price)||'',amount:Math.round(num(i?.amount)||0)})).filter(i=>i.name)}}
@@ -1192,7 +1193,7 @@ Object.assign(A,{
         try{const g=await geminiReceipt(photo);if(!live())return;
           const n=rcApply({...g,vendor:g.vendor?rcKnown(g.vendor):''}),sum=g.items.reduce((a,x)=>a+x.amount,0);
           node.textContent=n?`AI가 읽었습니다: 품목 ${n}개${g.amount?' · 금액 '+won(g.amount):''}${g.amount&&sum&&Math.round(sum)!==g.amount?' (품목 합계와 다릅니다)':''}. 사진과 대조해 주세요.`:'AI가 품목을 찾지 못했습니다. 금액과 품목을 확인해 주세요.';return}
-        catch(err){if(!live())return;e.aiErr=(err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI 인식 실패 ('+e.aiErr+'). 기본 인식으로 읽는 중…';toast('AI 인식 실패: '+e.aiErr.slice(0,70))}}
+        catch(err){if(!live())return;e.aiErr=(err.status===503||err.status===500?'구글 AI가 붐빔(잠시 뒤 사진 다시 읽기)':err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI 인식 실패 ('+e.aiErr+'). 기본 인식으로 읽는 중…';toast('AI 인식 실패: '+e.aiErr.slice(0,70))}}
       const result=await recognizeAechanReceipt(photo,progress=>{if(live()&&progress>0)node.textContent='사진을 읽는 중… '+Math.round(progress*100)+'%'});
       if(!live())return;
       e.items=(Array.isArray(result.items)?result.items:[]).slice(0,40).map(i=>({name:rcNm(i.name),amount:Number(i.amount)||0,qty:Number(i.qty)||''})).filter(i=>i.name);
