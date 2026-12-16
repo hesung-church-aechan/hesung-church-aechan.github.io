@@ -1112,17 +1112,18 @@ function rcSeqItems(text){
 const GEM_MODELS=['gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'];
 const rcKnown=v=>{v=rcVc(v);return rcVendors().find(k=>k.length===v.length&&[...k].filter((c,i)=>c!==v[i]).length<=1)||v};
 const GEM_BASE='https://generativelanguage.googleapis.com/v1beta/';
-async function gemFetch(path,key,body){const r=await fetch(GEM_BASE+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+async function gemFetch(path,key,body,ms=25000){const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),ms);let r;try{r=await fetch(GEM_BASE+path,{signal:ac.signal,method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})})}catch(e){const x=new Error(e.name==='AbortError'?'응답이 너무 늦음':'연결 실패');x.status=e.name==='AbortError'?504:0;throw x}finally{clearTimeout(tm)}
   const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(String(j?.error?.message||('HTTP '+r.status)).slice(0,160));e.status=r.status;throw e}return j}
 async function gemModels(key){const j=await gemFetch('models?pageSize=200',key);return(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/flash/i.test(m.name)&&!/image|tts|audio|live|embed|thinking|exp/i.test(m.name)).map(m=>m.name.replace(/^models\//,'')).sort((a,b)=>(/preview|omni/.test(a)-/preview|omni/.test(b))||(/lite/.test(a)-/lite/.test(b))||(a<b?1:-1))}
-async function geminiReceipt(dataUrl){const key=String(S.settings.ocrKey||'').trim();if(!key)throw new Error('nokey');
+async function geminiReceipt(dataUrl,onTry){const key=String(S.settings.ocrKey||'').trim();if(!key)throw new Error('nokey');
+  try{const im=await loadImg(dataUrl),k=Math.min(1,1600/Math.max(im.width,im.height));if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);dataUrl=c.toDataURL('image/jpeg',.85)}}catch(_){}
   const m=/^data:(image\/[a-z]+);base64,(.+)$/.exec(dataUrl||'');if(!m)throw new Error('img');
   const prompt='이 사진은 한국 영수증입니다. 다음 JSON 하나로만 답하세요.\n{"vendor":"상호명((주)·주식회사 표기는 빼고)","date":"YYYY-MM-DD (거래일 또는 출력일. 26-12-12는 2026-12-12)","amount":결제 합계 금액(숫자),"items":[{"name":"품목명(앞의 순번·*·바코드는 빼고)","qty":수량(숫자),"price":단가(숫자),"amount":품목 금액(숫자)}]}\n영수증에 적힌 그대로 읽고, 읽을 수 없는 값은 null로 두세요. 할인·포인트 줄은 품목에 넣지 마세요.';
   const body={contents:[{parts:[{text:prompt},{inlineData:{mimeType:m[1],data:m[2]}}]}],generationConfig:{responseMimeType:'application/json',temperature:0}};
   const num=v=>{const x=typeof v==='string'?Number(v.replace(/[^\d.]/g,'')):Number(v);return Number.isFinite(x)&&x>0?x:null};
   let last=new Error('사용할 수 있는 모델을 찾지 못했습니다'),tried=new Set(),list=[...GEM_MODELS],found=false;
-  for(let i=0;i<list.length&&i<8;i++){const model=list[i];if(tried.has(model))continue;tried.add(model);
-    let j=null;for(let tryN=0;tryN<2&&!j;tryN++){try{j=await gemFetch('models/'+model+':generateContent',key,body)}catch(e){last=e;if(![404,429,500,503].includes(e.status))throw e;if(e.status===503&&tryN===0){await new Promise(r=>setTimeout(r,1500));continue}break}}
+  for(let i=0;i<list.length&&tried.size<4;i++){const model=list[i];if(tried.has(model))continue;tried.add(model);if(onTry)onTry(model,tried.size);
+    let j=null;for(let tryN=0;tryN<2&&!j;tryN++){try{j=await gemFetch('models/'+model+':generateContent',key,body)}catch(e){last=e;if(![0,404,429,500,502,503,504].includes(e.status||0))throw e;if([0,503,504].includes(e.status||0)&&tryN===0){await new Promise(r=>setTimeout(r,1500));continue}break}}
     if(!j){if(!found){found=true;try{list.push(...(await gemModels(key)))}catch(_){}}continue}
     const t=(j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').replace(/^\s*```(?:json)?|```\s*$/g,'');const o=JSON.parse(t);
     return{vendor:String(o.vendor||'').trim(),date:/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:'',amount:num(o.amount)?Math.round(num(o.amount)):null,
@@ -1190,10 +1191,10 @@ Object.assign(A,{
       if(!String(S.settings.ocrKey||'').trim()){e.aiErr='설정에 저장된 AI 키가 없음';toast('AI 키가 저장되어 있지 않아 기본 인식으로 읽습니다')}
       else{
         node.textContent='AI로 영수증을 읽는 중…';
-        try{const g=await geminiReceipt(photo);if(!live())return;
+        try{const g=await geminiReceipt(photo,(m,n)=>{if(live())node.textContent='AI로 영수증을 읽는 중… '+(n>1?'(다른 모델로 다시 시도 '+n+'/4) ':'')+'최대 30초쯤 걸릴 수 있습니다.'});if(!live())return;
           const n=rcApply({...g,vendor:g.vendor?rcKnown(g.vendor):''}),sum=g.items.reduce((a,x)=>a+x.amount,0);
           node.textContent=n?`AI가 읽었습니다: 품목 ${n}개${g.amount?' · 금액 '+won(g.amount):''}${g.amount&&sum&&Math.round(sum)!==g.amount?' (품목 합계와 다릅니다)':''}. 사진과 대조해 주세요.`:'AI가 품목을 찾지 못했습니다. 금액과 품목을 확인해 주세요.';return}
-        catch(err){if(!live())return;e.aiErr=(err.status===503||err.status===500?'구글 AI가 붐빔(잠시 뒤 사진 다시 읽기)':err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI 인식 실패 ('+e.aiErr+'). 기본 인식으로 읽는 중…';toast('AI 인식 실패: '+e.aiErr.slice(0,70))}}
+        catch(err){if(!live())return;e.aiErr=(!err.status||err.status===503||err.status===500||err.status===502||err.status===504?'구글 AI가 붐비거나 연결이 끊김':err.status===429?'무료 사용량 초과':err.status===400||err.status===401||err.status===403?'키 문제':'오류')+(err.status?' '+err.status:'')+': '+String(err.message||err).slice(0,120);node.textContent='AI가 지금 응답하지 않습니다 ('+e.aiErr+'). 잠시 뒤 ‘사진 다시 읽기’를 누르거나, 아래 칸에 직접 입력해 주세요.';toast('AI 인식 실패: 잠시 뒤 사진 다시 읽기를 눌러 주세요');return}}
       const result=await recognizeAechanReceipt(photo,progress=>{if(live()&&progress>0)node.textContent='사진을 읽는 중… '+Math.round(progress*100)+'%'});
       if(!live())return;
       e.items=(Array.isArray(result.items)?result.items:[]).slice(0,40).map(i=>({name:rcNm(i.name),amount:Number(i.amount)||0,qty:Number(i.qty)||''})).filter(i=>i.name);
