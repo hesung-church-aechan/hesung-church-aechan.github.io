@@ -1667,6 +1667,24 @@ window.HesungLegacyReady=true;
       img.src=url;
     });
   };
+  // 한 번에 보내는 사진 전체가 서버 한도를 넘지 않게, 큰 사진만 줄인다.
+  async function fitPhoto(src,limit) {
+    if(src.length<=limit&&/^data:image\/jpeg;/i.test(src))return src;
+    const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('사진을 준비하지 못했습니다.'));i.src=src;});
+    let out=src;
+    for(const [side,q] of [[2000,.8],[1700,.75],[1400,.7],[1200,.65],[1000,.6],[800,.55]]) {
+      const k=Math.min(1,side/Math.max(img.naturalWidth,img.naturalHeight)),cv=document.createElement('canvas');
+      cv.width=Math.max(1,Math.round(img.naturalWidth*k));cv.height=Math.max(1,Math.round(img.naturalHeight*k));
+      const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(img,0,0,cv.width,cv.height);
+      out=cv.toDataURL('image/jpeg',q);if(out.length<=limit)break;
+    }
+    return out;
+  }
+  // 작성 중인 결의서는 제출 전까지 이 기기(IndexedDB)에 계정별로 보관한다.
+  const draftStore={p:null,
+    open(){return this.p||(this.p=new Promise((ok,no)=>{const q=indexedDB.open('hesung-mg-drafts',1);q.onupgradeneeded=()=>q.result.createObjectStore('d');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);}).catch(e=>{this.p=null;throw e;}));},
+    async run(mode,fn){const db=await this.open();return new Promise((ok,no)=>{const t=db.transaction('d',mode),q=fn(t.objectStore('d'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error);});},
+    get(k){return this.run('readonly',s=>s.get(k));},set(k,v){return this.run('readwrite',s=>s.put(v,k));},del(k){return this.run('readwrite',s=>s.delete(k));}};
   function mount(host,ctx) {
     const itemsCategories=Array.from(new Set((ctx.categories||[]).map(x=>String(x)).filter(Boolean)));
     const won=n=>ctx.won?ctx.won(n):Number(n).toLocaleString('ko-KR')+'원';
@@ -1708,6 +1726,27 @@ window.HesungLegacyReady=true;
       @media(max-width:480px){.mv .mv-fields{grid-template-columns:1fr}.mv .row{flex-wrap:wrap}.mv .mv-item{padding:9px}}
     </style>`;
     let draft=null, sourceSnapshot='', itemSeq=0, viewSeq=0, processing=0, saving=false, ins=null;
+    let keepTimer=0, keepChain=Promise.resolve(), kept=null;
+    const draftKey=()=>workflow&&getActor()?.uid||'';
+    const chain=job=>keepChain=keepChain.then(job,job);
+    function keepNow() {
+      clearTimeout(keepTimer);keepTimer=0;
+      const key=draftKey();
+      if(!key||!draft||sourceSnapshot||!draft.items.length)return;
+      const snap={...draft,savedAt:Date.now(),items:draft.items.map(({seq,...x})=>({...x,touched:{...(x.touched||{})}}))};
+      chain(()=>draftStore.set(key,snap)).then(()=>{kept=snap;},()=>fail('작성 중인 내용을 이 기기에 임시 저장하지 못했습니다. 제출할 때까지 화면을 닫지 마세요.'));
+    }
+    const keep=()=>{clearTimeout(keepTimer);keepTimer=setTimeout(keepNow,500);};
+    function forget() {
+      clearTimeout(keepTimer);keepTimer=0;kept=null;
+      const key=draftKey();if(key)chain(()=>draftStore.del(key)).catch(()=>{});
+    }
+    function resume() {
+      if(!kept||!writable(null))return;
+      draft={...kept,items:kept.items.map(x=>({...x,seq:++itemSeq,status:/읽는 중/.test(x.status||'')?'읽기가 중단됐습니다. ‘사진 다시 읽기’를 누르거나 직접 적어 주세요.':x.status}))};
+      if(workflow)draft.claimant=getActor().name;
+      sourceSnapshot='';processing=0;editForm();
+    }
     const connected=()=>host.isConnected&&host.contains(ins);
     const fail=(s)=>{
       const node=ins?.querySelector('[data-mv-error]');if(node)node.textContent=s;
@@ -1741,6 +1780,7 @@ window.HesungLegacyReady=true;
       const empty=workflow?(actor?.role==='head'?'확인할 결의서가 아직 없습니다.':actor?.role==='print'?'결재 완료된 결의서가 아직 없습니다.':'이 계정으로 제출한 결의서가 아직 없습니다.'):'아직 등록한 지출결의서가 없습니다.';
       shell('<div class="panel"><div class="row mv-bar"><h2>지출결의서</h2>'+(writable(null,actor)?btn('new','새 결의서','primary'):'')+'</div>'+
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+(list.length?'': '<p class="muted">'+empty+'</p>')+'</div>'+
+        (kept&&writable(null,actor)?'<div class="panel"><b>작성 중이던 결의서가 있습니다</b><p class="muted">'+kept.items.length+'건 · '+esc(won(expense(kept)))+' · '+esc(new Date(kept.savedAt).toLocaleString('ko-KR'))+' 저장 (이 기기에만 있음)</p><div class="row">'+btn('resume','이어서 작성','primary')+btn('forget','버리기')+'</div></div>':'')+
         (writable(null,actor)?'<div class="panel"><div class="row mv-bar"><b>영수증 AI 자동 인식</b><span class="muted">'+(global.HesungAI?.key()?'이 기기에 키가 있습니다':'이 기기에 키가 없습니다 (애찬 설정에 넣은 키와 같은 키를 넣으세요)')+'</span></div><div class="row"><input type="password" data-mv-aikey placeholder="Gemini API 키" autocomplete="off" style="flex:1;min-width:0">'+btn('aikey','저장')+(global.HesungAI?.key()?btn('aikey-del','지우기'):'')+'</div></div>':'')+
         list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+'</article>').join(''));
     }
@@ -1770,6 +1810,7 @@ window.HesungLegacyReady=true;
     }
     function updateSum() {
       const target=ins?.querySelector('[data-mv-total]');if(target&&draft)target.textContent=won(expense(draft));
+      keep();
     }
     function controls() {
       const button=ins?.querySelector('[data-mv-save]');
@@ -1792,7 +1833,7 @@ window.HesungLegacyReady=true;
       if(!draft||saving)return;
       const key=el.dataset.mvF;
       const id=el.closest('[data-mv-item]')?.dataset.mvItem;
-      if(!id){if(key!=='claimant'||!workflow)draft[key]=el.value;return;}
+      if(!id){if(key!=='claimant'||!workflow)draft[key]=el.value;keep();return;}
       const item=draft.items.find(i=>i.id===id);
       if(item){item[key]=el.value;(item.touched??={})[key]=true;updateSum();}
     }
@@ -1805,6 +1846,7 @@ window.HesungLegacyReady=true;
     function messageOn(x,message) {
       x.status=message;
       const n=itemEl(x)?.querySelector('[data-mv-ocr-status]');if(n)n.textContent=message;
+      if(!/읽는 중/.test(message))keep();
     }
     async function recognize(x,scope) {
       if(!x||!(x.dataUrl||x.photoId))return;
@@ -1866,10 +1908,10 @@ window.HesungLegacyReady=true;
         const authorSignature=workflow?png(await ctx.getSignature?.(actor.uid)):'';
         if(workflow&&!authorSignature)throw new Error('먼저 내 서명을 한 번 저장해 주세요. 저장한 서명이 결의서에 자동으로 들어갑니다.');
         if(sourceSnapshot&&JSON.stringify(old)!==sourceSnapshot)throw new Error('다른 화면에서 결의서가 변경됐습니다. 취소한 뒤 다시 열어 주세요.');
-        const newItems=[], stagedPhotos={};
+        const newItems=[], stagedPhotos={}, photoLimit=Math.min(1900000,Math.floor(11000000/Math.max(1,data.items.filter(x=>x.dataUrl).length)));
         for(const row of data.items) {
           let photoId=row.photoId||null;
-          if(row.dataUrl){photoId=uid();if(ctx.persistClaim)stagedPhotos[photoId]=row.dataUrl;else{prepared.push(photoId);await ctx.putPhoto(photoId,row.dataUrl);}}
+          if(row.dataUrl){photoId=uid();if(ctx.persistClaim)stagedPhotos[photoId]=await fitPhoto(row.dataUrl,photoLimit);else{prepared.push(photoId);await ctx.putPhoto(photoId,row.dataUrl);}}
           newItems.push({id:row.id,date:row.date,desc:row.desc.trim(),amount:Number(row.amount),category:row.category,photoId});
         }
         if(sourceSnapshot&&JSON.stringify(lookup(data.id))!==sourceSnapshot)throw new Error('다른 화면에서 결의서가 변경됐습니다. 취소한 뒤 다시 열어 주세요.');
@@ -1882,6 +1924,7 @@ window.HesungLegacyReady=true;
         if(ctx.persistClaim)await ctx.persistClaim(saved,stagedPhotos);else saveClaims([...records().filter(x=>x.id!==saved.id),saved]);
         const keep=new Set(newItems.map(x=>x.photoId));
         (old?.items||[]).filter(x=>x.photoId&&!keep.has(x.photoId)).forEach(x=>Promise.resolve().then(()=>ctx.deletePhoto(x.photoId)).catch(()=>{}));
+        if(!sourceSnapshot)forget();
         saving=false; if(connected())showView(saved,workflow?'결재 대기로 저장했습니다. 등록된 부서장 계정에서 확인할 수 있어요.':'결의서를 저장했습니다.');
       } catch(e) {
         await Promise.allSettled(prepared.map(id=>Promise.resolve().then(()=>ctx.deletePhoto(id))));
@@ -1964,13 +2007,19 @@ window.HesungLegacyReady=true;
       const b=e.target.closest('[data-mv-a]');if(!b||!host.contains(b)||saving)return;
       const id=b.dataset.mvId, action=b.dataset.mvA;
       const x=draft?.items.find(item=>item.id===b.closest('[data-mv-item]')?.dataset.mvItem);
-      if(action==='new')start();
+      if(action==='new'){if(!kept||global.confirm('작성 중이던 결의서가 있습니다. 새로 쓰면 그 내용은 지워집니다. 새로 쓸까요?')){if(kept)forget();start();}}
+      else if(action==='resume')resume();
+      else if(action==='forget'){if(global.confirm('작성 중이던 결의서를 버릴까요? 되돌릴 수 없습니다.')){forget();showList();}}
       else if(action==='edit')start(id);
       else if(action==='view')showView(lookup(id));
       else if(action==='list')showList();
       else if(action==='aikey'){const v=host.querySelector('[data-mv-aikey]')?.value.trim();if(!v){showList('키를 붙여넣은 뒤 저장을 눌러 주세요.');return}global.HesungAI?.set(v);showList('AI 키를 이 기기에 저장했습니다.');}
       else if(action==='aikey-del'){global.HesungAI?.set('');showList('이 기기의 AI 키를 지웠습니다.');}
-      else if(action==='cancel'&&(!draft||global.confirm('저장하지 않은 변경을 버리고 닫을까요?')))showList();
+      else if(action==='cancel'){
+        if(!draft||!draft.items.length)showList();
+        else if(workflow&&!sourceSnapshot){keepNow();const k=keepChain;Promise.resolve(k).then(()=>showList('작성 중인 내용을 이 기기에 저장했습니다. ‘이어서 작성’으로 계속할 수 있어요.'));}
+        else if(global.confirm('저장하지 않은 변경을 버리고 닫을까요?'))showList();
+      }
       else if(action==='manual'&&draft){draft.items.push(blankItem());drawItems();}
       else if(action==='remove-item'&&x){x.seq=++itemSeq;draft.items=draft.items.filter(item=>item!==x);drawItems();}
       else if(action==='remove-photo'&&x){x.seq=++itemSeq;x.photoId=null;x.dataUrl=null;x.status='';drawItems();}
@@ -1979,8 +2028,11 @@ window.HesungLegacyReady=true;
       else if(action==='approve')approveClaim(lookup(id));
       else if(action==='print')printClaim(lookup(id));
     };
+    const onHide=()=>{if(document.visibilityState==='hidden'&&keepTimer)keepNow();};
+    document.addEventListener('visibilitychange',onHide);
     showList();
-    return ()=>{host.oninput=host.onchange=host.onsubmit=host.onclick=null;};
+    if(draftKey()&&writable(null))draftStore.get(draftKey()).then(v=>{if(v?.items?.length&&!kept){kept=v;if(!draft&&host.querySelector('[data-mv-a="new"]'))showList();}}).catch(()=>{});
+    return ()=>{if(keepTimer)keepNow();document.removeEventListener('visibilitychange',onHide);host.oninput=host.onchange=host.onsubmit=host.onclick=null;};
   }
   global.ManagementVoucher={mount};
 })(window);
@@ -2345,7 +2397,7 @@ function createManagement({service, actor, goHome, logOut}) {
     },
     async persistClaim(claim,photos){
       if(actor.role!=='writer'||!validId(claim.id)||claim.authorId!==actor.uid)throw Error('작성 권한이 없어요.');
-      if(claim.items.length>12)throw Error('지출 항목은 결의서 한 장에 12건까지 등록할 수 있어요.');
+      if(claim.items.length>40)throw Error('지출 항목은 결의서 한 장에 40건까지 등록할 수 있어요. 입력한 내용은 이 기기에 저장돼 있어요.');
       if(claim.items.some(x=>x.desc.length>500))throw Error('지출 내용은 한 줄에 500자까지 입력할 수 있어요.');
       const rows=Object.fromEntries(claim.items.map(x=>[x.id,x]));
       const up={['submissions/'+claim.id]:{...claim,items:rows}};
