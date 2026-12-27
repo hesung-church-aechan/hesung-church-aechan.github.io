@@ -1772,7 +1772,7 @@ window.keepReceiptPhoto=(input)=>{try{
       const state=ctx.getState();
       ctx.saveState({...state,claims:Array.isArray(state.claims)||!state.claims?list:Object.fromEntries(list.map(x=>[x.id,x]))});
     };
-    function errorText(e){return e instanceof Error?e.message:'처리 중 문제가 생겼습니다.';}
+    function errorText(e){if(/PERMISSION_DENIED|permission/i.test(String(e?.code||'')+String(e?.message||'')))return '서버가 이 작업을 허용하지 않았습니다 (권한 규칙). 이 문구를 캡처해 알려 주세요.';return e instanceof Error?e.message:'처리 중 문제가 생겼습니다.';}
     const btn=(a,t,c='secondary',x='')=>'<button type="button" class="btn '+c+'" data-mv-a="'+a+'" '+x+'>'+t+'</button>';
     const styles=`<style>
       .mv form fieldset{min-width:0}.mv .mv-bar{justify-content:space-between;align-items:center;gap:8px}.mv .mv-bar h2,.mv h3{margin:0}
@@ -1848,7 +1848,7 @@ window.keepReceiptPhoto=(input)=>{try{
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+(list.length?'': '<p class="muted">'+empty+'</p>')+'</div>'+
         (kept&&writable(null,actor)?'<div class="panel"><b>작성 중이던 결의서가 있습니다</b><p class="muted">'+kept.items.length+'건 · '+esc(won(expense(kept)))+' · '+esc(new Date(kept.savedAt).toLocaleString('ko-KR'))+' 저장 (이 기기에만 있음)</p><div class="row">'+btn('resume','이어서 작성','primary')+btn('forget','버리기')+'</div></div>':'')+
         (writable(null,actor)?'<div class="panel"><div class="row mv-bar"><b>영수증 AI 자동 인식</b><span class="muted">'+(global.HesungAI?.key()?'이 기기에 키가 있습니다':'이 기기에 키가 없습니다 (애찬 설정에 넣은 키와 같은 키를 넣으세요)')+'</span></div><div class="row"><input type="password" data-mv-aikey placeholder="Gemini API 키" autocomplete="off" style="flex:1;min-width:0">'+btn('aikey','저장')+(global.HesungAI?.key()?btn('aikey-del','지우기'):'')+'</div></div>':'')+
-        list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+'<div class="row">'+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+btn('pdf-list','PDF 만들기','secondary','data-mv-id="'+esc(c.id)+'"')+'</div></article>').join(''));
+        list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+'<div class="row">'+(signable(c,actor)?btn('approve-list','결재 확인','primary','data-mv-id="'+esc(c.id)+'"'):'')+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+btn('pdf-list','PDF 만들기','secondary','data-mv-id="'+esc(c.id)+'"')+'</div></article>').join(''));
     }
     const f=(label,key,val='',opts={})=>'<label class="mv-f '+(opts.wide?'mv-wide':'')+'">'+label+'<input '+(opts.required?'required ':'')+'type="'+(opts.type||'text')+'" '+(opts.extra||'')+' data-mv-f="'+key+'" value="'+esc(val)+'"></label>';
     const ph=x=>x.photoId||x.dataUrl?'<img class="mv-thumb" data-mv-photo="'+esc(x.id)+'" alt="첨부 영수증" hidden><p class="muted mv-caption"></p>':'';
@@ -1996,7 +1996,7 @@ window.keepReceiptPhoto=(input)=>{try{
         if(workflow&&actor.canWrite&&ctx.persistApproval){
           const ok={...saved,status:'approved',approverId:actor.uid,approverName:actor.name,approverSignature:authorSignature,approvedAt:new Date().toISOString()};
           let msg='저장하고 결재 완료했습니다.',shown=ok;
-          try{await ctx.persistApproval(ok);}catch(e){shown=saved;msg='결의서와 사진은 저장됐지만 결재 완료 처리는 서버에서 거부됐습니다. ‘확인’을 다시 눌러 보고, 계속 안 되면 이 문구를 알려 주세요. ('+errorText(e).slice(0,80)+')';}
+          try{await ctx.persistApproval(ok);}catch(e){shown=saved;msg='결의서와 사진은 저장됐지만 결재 완료 처리는 서버에서 거부됐습니다. ‘결재 확인’을 다시 눌러 보고, 계속 안 되면 이 문구를 알려 주세요. ('+errorText(e).slice(0,80)+')';}
           saving=false;if(connected())showView(shown,msg);return;
         }
         saving=false; if(connected())showView(saved,workflow&&!actor.canWrite?'결재 대기로 저장했습니다. 등록된 부서장 계정에서 확인할 수 있어요.':'결의서를 저장했습니다.');
@@ -2012,7 +2012,7 @@ window.keepReceiptPhoto=(input)=>{try{
       shell('<article class="panel"><div class="row mv-bar"><h2>'+esc(formTitle(c))+'</h2>'+btn('list','목록')+'</div><p class="muted">청구인 '+esc(c.claimant)+' · 결의일 '+esc(c.date)+'</p>'+badge(c)+signatureView(c)+
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+
         c.items.map((x,i)=>'<div class="mv-vline"><div class="mv-detail-row"><b>'+(i+1)+'. '+esc(x.desc)+'</b><strong>'+esc(won(x.amount))+'</strong></div><p class="muted">'+esc(x.date)+' · '+esc(x.category)+'</p>'+ph(x)+'</div>').join('')+
-        '<p class="mv-detail-row mv-actionbar"><b>합계</b><strong>'+esc(won(expense(c)))+'</strong></p><div class="row mv-actionbar">'+(signable(c)?btn('approve','확인','primary',attrs):'')+btn('pdf','PDF 만들기','primary',attrs)+(printable(c)?btn('print','인쇄','secondary',attrs):'')+(writable(c)?btn('edit','수정','secondary',attrs)+btn('delete','삭제','secondary',attrs):'')+'</div>'+pdfArea()+feedback('')+'</article>');
+        '<p class="mv-detail-row mv-actionbar"><b>합계</b><strong>'+esc(won(expense(c)))+'</strong></p><div class="row mv-actionbar">'+(signable(c)?btn('approve','결재 확인','primary',attrs):'')+btn('pdf','PDF 만들기','primary',attrs)+(printable(c)?btn('print','인쇄','secondary',attrs):'')+(writable(c)?btn('edit','수정','secondary',attrs)+btn('delete','삭제','secondary',attrs):'')+'</div>'+pdfArea()+feedback('')+'</article>');
       loadPhotos(ins,c);
     }
     async function approveClaim(c) {
@@ -2142,6 +2142,7 @@ window.keepReceiptPhoto=(input)=>{try{
       else if(action==='retry-ocr'&&x)recognize(x,draft);
       else if(action==='delete')removeClaim(lookup(id));
       else if(action==='approve')approveClaim(lookup(id));
+      else if(action==='approve-list'){const c=lookup(id);if(c&&global.confirm(formTitle(c)+' · '+won(expense(c))+'\n작성자 '+c.claimant+'\n\n결재 확인할까요? 내 서명이 결의서에 들어갑니다.')){showView(c);approveClaim(c);}}
       else if(action==='print')printClaim(lookup(id));
       else if(action==='pdf')pdfClaim(id?lookup(id):draft,!id);
       else if(action==='pdf-list'){const c=lookup(id);showView(c);pdfClaim(c,false);}
