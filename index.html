@@ -1752,7 +1752,7 @@ window.HesungLegacyReady=true;
     const canAuthor=a=>!!a&&(a.role==='writer'||!!a.canWrite);
     const freeClaimant=(a=getActor())=>!workflow||!!a?.canWrite;
     const writable=(c,a=getActor())=>!workflow||canAuthor(a)&&(!c||scoped(c,a)&&!['pending','approved'].includes(c.status));
-    const signable=(c,a=getActor())=>workflow&&!!a&&a.role==='head'&&scoped(c,a)&&c.status==='pending'&&c.authorId!==a.uid;
+    const signable=(c,a=getActor())=>workflow&&!!a&&a.role==='head'&&scoped(c,a)&&c.status==='pending'&&(c.authorId!==a.uid||!!a.canWrite);
     const printable=c=>scoped(c)&&(!workflow||c.status==='approved');
     const png=s=>/^data:image\/png;base64,[A-Za-z0-9+/=]+$/i.test(s||'')?s:'';
     const statusLabel=c=>c.status==='approved'?'결재 완료':c.status==='pending'?'결재 대기':'임시 작성';
@@ -1984,6 +1984,13 @@ window.HesungLegacyReady=true;
         const keep=new Set(newItems.map(x=>x.photoId));
         (old?.items||[]).filter(x=>x.photoId&&!keep.has(x.photoId)).forEach(x=>Promise.resolve().then(()=>ctx.deletePhoto(x.photoId)).catch(()=>{}));
         if(!sourceSnapshot)forget();
+        // 부서장이 직접 쓴 결의서는 저장과 함께 결재 완료. 결재 기록이 거부돼도 저장된 결의서는 남는다.
+        if(workflow&&actor.canWrite&&ctx.persistApproval){
+          const ok={...saved,status:'approved',approverId:actor.uid,approverName:actor.name,approverSignature:authorSignature,approvedAt:new Date().toISOString()};
+          let msg='저장하고 결재 완료했습니다.',shown=ok;
+          try{await ctx.persistApproval(ok);}catch(e){shown=saved;msg='결의서와 사진은 저장됐지만 결재 완료 처리는 서버에서 거부됐습니다. ‘확인’을 다시 눌러 보고, 계속 안 되면 이 문구를 알려 주세요. ('+errorText(e).slice(0,80)+')';}
+          saving=false;if(connected())showView(shown,msg);return;
+        }
         saving=false; if(connected())showView(saved,workflow&&!actor.canWrite?'결재 대기로 저장했습니다. 등록된 부서장 계정에서 확인할 수 있어요.':'결의서를 저장했습니다.');
       } catch(e) {
         await Promise.allSettled(prepared.map(id=>Promise.resolve().then(()=>ctx.deletePhoto(id))));
@@ -2515,7 +2522,7 @@ function createManagement({service, actor, goHome, logOut}) {
       state={...state,claims:[...state.claims,claim]};
     },
     async persistApproval(claim){
-      if(actor.role!=='head'||!validId(claim.id)||claim.authorId===actor.uid)throw Error('이 결의서를 결재할 수 없어요.');
+      if(actor.role!=='head'||!validId(claim.id)||claim.authorId===actor.uid&&!actor.canWrite)throw Error('이 결의서를 결재할 수 없어요.');
       const now={approverId:actor.uid,approverName:actor.name,approverSignature:claim.approverSignature,approvedAt:claim.approvedAt,authorId:claim.authorId};
       await dbUpdate({['approvals/'+claim.id]:now});
       state={...state,claims:state.claims.map(x=>x.id===claim.id?{...claim,status:'approved'}:x)};
