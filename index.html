@@ -1177,7 +1177,7 @@ VIEW.claim=()=>{
 };
 Object.assign(A,{
   clTouch(){if(V.pdf){URL.revokeObjectURL(V.pdf.url);V.pdf=null}},
-  async rcPick(el){const f=el.files[0];el.value='';if(!f||!V.admin)return;const d=V.week,p=activeProfile();try{toast('사진을 준비하는 중…');const img=await shrink(f);if(V.admin&&V.week===d&&activeProfile()===p)A.rcOpen(null,img)}catch(e){toast('사진을 읽지 못했습니다')}},
+  async rcPick(el){window.keepReceiptPhoto?.(el);const f=el.files[0];el.value='';if(!f||!V.admin)return;const d=V.week,p=activeProfile();try{toast('사진을 준비하는 중…');const img=await shrink(f);if(V.admin&&V.week===d&&activeProfile()===p)A.rcOpen(null,img)}catch(e){toast('사진을 읽지 못했습니다')}},
   rcOpen(el,img){if(typeof img!=='string')img=null;const d=V.week,t=today();ED={d,img,ocrTick:0,ocrFields:{},items:[]};
     dlg(`<h3>영수증 추가</h3>${img?`<p class="sub">모서리를 끌어 영수증만 남기세요.</p><div style="text-align:center;margin:6px 0"><div id="cw"><img id="ci" src="${img}" alt="영수증" draggable="false"><div id="cb"><i></i><i></i><i></i><i></i></div></div></div><div class="row" style="justify-content:center;margin-bottom:12px"><button class="btn sec sm" data-a="rcRot">↻ 90° 돌리기</button><button class="btn sec sm" data-a="rcCropReset">자르기 초기화</button><button class="btn sec sm" data-a="rcRead">사진 다시 읽기</button></div><p class="sub" id="ocr-status" role="status" style="margin-bottom:8px"></p><details id="ocr-items" hidden style="margin-bottom:10px"><summary class="sub">읽은 품목과 금액</summary><div id="ocr-item-list" class="sub" style="white-space:pre-line;padding:6px 0 0 8px"></div></details>`:''}${rcForm({date:t})}${dfoot('rcSave','추가')}`);ED.crop=[0,0,1,1];rcRefresh();if(img){cropBind();A.rcRead()}},
   async rcRead(){
@@ -1609,6 +1609,14 @@ window.HesungLegacyReady=true;
   root.recognizeAechanReceipt=recognizeAechanReceipt;
 })(globalThis);
 </script>
+<script>/* 앱에서 바로 찍은 영수증 원본을 휴대폰에 내려받는다. 안드로이드 갤러리의 Download 앨범에 보인다. (아이폰은 브라우저가 막아 제외) */
+window.keepReceiptPhoto=(input)=>{try{
+  const file=input?.files?.[0];if(!file||!input.hasAttribute('capture')||!/Android/i.test(navigator.userAgent))return false;
+  const d=new Date(),n=(v,l=2)=>String(v).padStart(l,'0'),ext=/png/i.test(file.type)?'png':/webp/i.test(file.type)?'webp':'jpg';
+  const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download='receipt-'+d.getFullYear()+n(d.getMonth()+1)+n(d.getDate())+'-'+n(d.getHours())+n(d.getMinutes())+n(d.getSeconds())+'-'+n(d.getMilliseconds(),3)+'.'+ext;
+  a.style.display='none';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return true;
+}catch(e){return false;}};
+</script>
 <script>/* 영수증 AI 인식(Gemini 무료 키). 애찬 설정의 키를 이 기기에도 보관해 관리부에서 같이 쓴다. */
 (function(root){
   const KEY='hesung-ai-key',BASE='https://generativelanguage.googleapis.com/v1beta/',MODELS=['gemini-flash-lite-latest','gemini-flash-latest','gemini-2.5-flash-lite'];
@@ -1856,7 +1864,7 @@ window.HesungLegacyReady=true;
         '<div class="mv-fields mv-actionbar">'+f(freeClaimant()&&workflow?'작성자(청구인) — 실제 작성한 분 이름으로 바꿀 수 있어요':'청구인','claimant',draft.claimant,{required:true,extra:'maxlength="40" autocomplete="name"'+(freeClaimant()?'':' readonly aria-readonly="true"')})+
         f('결의서 날짜','date',draft.date,{type:'date',required:true})+f('제목 (선택)','title',draft.title,{wide:true,extra:'maxlength="100" placeholder="예: 12월 관리부 수리비"'})+'</div>'+
         '<div class="row mv-actionbar"><label class="btn primary mv-attach">카메라 촬영<input type="file" accept="image/*" capture="environment" data-mv-picker aria-label="카메라 촬영"></label><label class="btn secondary mv-attach">갤러리에서 선택<input type="file" multiple accept="image/*" data-mv-picker aria-label="갤러리에서 선택"></label>'+btn('manual','사진 없이 추가')+'</div>'+
-        '<p class="muted mv-caption">카메라로 찍거나 갤러리에서 여러 장을 고를 수 있습니다. 사진 한 장마다 지출 한 줄을 만들며, 자동 입력 결과는 저장 전에 확인·수정하세요.</p>'+
+        '<p class="muted mv-caption">카메라로 찍거나 갤러리에서 여러 장을 고를 수 있습니다. 사진 한 장마다 지출 한 줄을 만들며, 자동 입력 결과는 저장 전에 확인·수정하세요. 카메라로 찍은 사진은 휴대폰의 Download 앨범에도 저장됩니다(안드로이드).</p>'+
         feedback('',true)+'<div data-mv-items></div><p class="mv-detail-row mv-actionbar"><b>지출 합계</b><strong data-mv-total></strong></p>'+feedback('')+
         '<div class="row mv-actionbar"><button type="submit" class="btn primary" data-mv-save>'+saveLabel()+'</button>'+btn('pdf','PDF 만들기')+'</div>'+pdfArea()+'</form>');
       drawItems();controls();
@@ -2106,7 +2114,7 @@ window.HesungLegacyReady=true;
     }
     host.oninput=e=>{if(e.target.matches('[data-mv-f]'))editInput(e.target);};
     host.onchange=e=>{
-      if(e.target.matches('[data-mv-picker]')){const files=[...e.target.files];e.target.value='';addPhotos(files);}
+      if(e.target.matches('[data-mv-picker]')){global.keepReceiptPhoto?.(e.target);const files=[...e.target.files];e.target.value='';addPhotos(files);}
       else if(e.target.matches('select[data-mv-f]'))editInput(e.target);
       else if(e.target.matches('[data-mv-meta]')){try{localStorage.setItem(metaKey(),JSON.stringify({...metaGet(),[e.target.dataset.mvMeta]:e.target.value.trim()}));}catch(err){}dropPdf();}
     };
