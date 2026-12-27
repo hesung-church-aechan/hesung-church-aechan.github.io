@@ -1680,6 +1680,59 @@ window.HesungLegacyReady=true;
     }
     return out;
   }
+  const loadImage=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('image'));i.src=src;});
+  // 애찬팀과 같은 교회 지출결의서 양식(가로 A4)에 내용을 채우고, 뒤에 영수증 사진을 한 쪽에 최대 4장씩 붙인다.
+  const formTemplate=()=>document.getElementById('protected-app-source')?.textContent.match(/const TPL='(data:image\/png;base64,[A-Za-z0-9+\/=]+)'/)?.[1]||'';
+  const hangulMoney=n=>{n=Math.round(n);if(!n)return '영';const dg='영일이삼사오육칠팔구',u=['','십','백','천'],big=['','만','억','조'];let o='',g=0;
+    while(n>0){const c=n%10000;if(c){let t='';String(c).split('').reverse().forEach((ch,i)=>{if(ch!=='0')t=dg[+ch]+u[i]+t;});o=t+big[g]+o;}n=Math.floor(n/10000);g++;}return o;};
+  async function makeClaimPdf(o) {
+    const W=1517,H=1073,FONT='"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif',pages=[];
+    const page=()=>{const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,W,H);x.fillStyle='#000';x.strokeStyle='#000';return x;};
+    const done=async x=>{const b=await new Promise(ok=>x.canvas.toBlob(ok,'image/jpeg',.86));if(!b)throw new Error('page');pages.push(new Uint8Array(await b.arrayBuffer()));x.canvas.width=x.canvas.height=1;};
+    const fit=(x,im,bx,by,bw,bh)=>{const k=Math.min(bw/im.naturalWidth,bh/im.naturalHeight),w=im.naturalWidth*k,h=im.naturalHeight*k;x.drawImage(im,bx+(bw-w)/2,by+(bh-h)/2,w,h);};
+    const tpl=await loadImage(formTemplate()),s1=o.authorSign?await loadImage(o.authorSign):null,s2=o.head.sign?await loadImage(o.head.sign):null,m=o.meta;
+    const sh=v=>{const t=String(v||'').split('-');return t.length===3?(+t[1])+'/'+(+t[2]):'';}, won=n=>(Number(n)||0).toLocaleString('ko-KR');
+    const half=(x,ox,lines)=>{
+      const T=(t,px,py,sz=20,al='left',mw)=>{x.font='500 '+sz+'px '+FONT;x.textAlign=al;x.fillStyle='#000';if(mw)x.fillText(t,ox+px,py,mw);else x.fillText(t,ox+px,py);};
+      const [yy,mm,dd]=o.date.split('-').map(Number);x.fillStyle='#fff';x.fillRect(ox+140,284,292,44);T(yy+'년   '+mm+'월   '+dd+'일',147,313);
+      T(o.dept.replace(/부$/,''),672,313,20,'right',125);T(hangulMoney(o.total),192,375,20,'left',265);T(won(o.total),708,375,20,'right',165);T(o.claimant,147,437,20,'left',270);
+      if(s1)fit(x,s1,ox+70,191,87,64);if(s2)fit(x,s2,ox+257,191,92,64);
+      const ring=(cx,cy,rx)=>{x.beginPath();x.ellipse(ox+cx,cy,rx,15,0,0,Math.PI*2);x.lineWidth=2.2;x.strokeStyle='#000';x.stroke();};
+      if(m.kind==='가지급')ring(646,430,36);else if(m.kind==='결산')ring(570,430,27);
+      if(m.recv==='현금수령')ring(587,480,43);else if(m.recv==='통장입금')ring(681,480,43);
+      const ac=m.acct.trim(),cut=ac.indexOf(' ');x.font='500 17px '+FONT;
+      if(ac&&x.measureText(ac).width>188&&cut>0){T(ac.slice(0,cut),546,548,17,'left',188);T(ac.slice(cut+1),546,574,17,'left',188);}else if(ac)T(ac,546,561,17,'left',188);
+      T(m.b1,198,487,19,'left',232);T(m.b2,198,538,19,'left',232);T(m.b3,198,588,19,'left',232);
+      lines.forEach((l,i)=>{const y=664+i*25;if(l.bold)x.fillRect(ox+48,y-21,680,1);T(l.a,50,y,18);T(l.b,128,y,18,'left',455);T(l.c,726,y,18,'right');});
+    };
+    const lines=[...(o.title?[{a:'',b:o.title,c:''}]:[]),...o.items.map(it=>({a:sh(it.date),b:String(it.desc).replace(/\s+/g,' '),c:won(it.amount)+'원'})),{a:'합계',b:'총 '+o.items.length+'건',c:won(o.total)+'원',bold:true}],CAP=11;
+    for(let i=0;i<lines.length;i+=CAP*2) {
+      const x=page();x.drawImage(tpl,0,0);x.drawImage(tpl,758,0);half(x,0,lines.slice(i,i+CAP));
+      if(lines.length>i+CAP)half(x,758,lines.slice(i+CAP,i+CAP*2));
+      await done(x);
+    }
+    const shots=o.items.map((it,i)=>({it,n:i+1,src:o.photos[i]})).filter(q=>q.src),np=Math.ceil(shots.length/4),per=Math.max(2,Math.ceil(shots.length/(np||1)));
+    for(let p=0;p<np;p++) {
+      const x=page(),cw=(W-60)/per;x.textAlign='left';x.font='700 26px '+FONT;x.fillText('영수증 첨부',36,50);x.font='500 18px '+FONT;x.fillText(o.date+' · '+o.dept+' · 청구인 '+o.claimant,200,50);x.textAlign='right';x.fillText((p+1)+' / '+np,W-36,50);
+      for(const [i,q] of shots.slice(p*per,p*per+per).entries()) {
+        const bx=30+i*cw+8,bw=cw-16;x.textAlign='left';x.font='700 18px '+FONT;x.fillText(q.n+'. '+sh(q.it.date)+'  '+won(q.it.amount)+'원',bx+4,76,bw-8);
+        x.font='500 16px '+FONT;let t=String(q.it.desc).replace(/\s+/g,' ');while(t.length>2&&x.measureText(t).width>bw-8)t=t.slice(0,-2)+'…';x.fillText(t,bx+4,97,bw-8);
+        x.lineWidth=1.5;x.strokeRect(bx,106,bw,H-136);fit(x,await loadImage(q.src),bx+6,112,bw-12,H-148);
+      }
+      await done(x);
+    }
+    const enc=new TextEncoder(),parts=[],offs=[];let len=0;
+    const push=v=>{const b=typeof v==='string'?enc.encode(v):v;parts.push(b);len+=b.length;},obj=(n,fn)=>{offs[n]=len;push(n+' 0 obj\n');fn();push('\nendobj\n');};
+    push('%PDF-1.4\n');obj(1,()=>push('<< /Type /Catalog /Pages 2 0 R >>'));
+    obj(2,()=>push('<< /Type /Pages /Kids ['+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] /Count '+pages.length+' >>'));
+    pages.forEach((bytes,i)=>{const a=3+i*3,cs='q 841.89 0 0 595.28 0 0 cm /Im0 Do Q';
+      obj(a,()=>push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 841.89 595.28] /Resources << /XObject << /Im0 '+(a+2)+' 0 R >> >> /Contents '+(a+1)+' 0 R >>'));
+      obj(a+1,()=>push('<< /Length '+cs.length+' >>\nstream\n'+cs+'\nendstream'));
+      obj(a+2,()=>{push('<< /Type /XObject /Subtype /Image /Width '+W+' /Height '+H+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+bytes.length+' >>\nstream\n');push(bytes);push('\nendstream');});});
+    const at=len,n=2+pages.length*3;push('xref\n0 '+(n+1)+'\n0000000000 65535 f \n');for(let i=1;i<=n;i++)push(String(offs[i]).padStart(10,'0')+' 00000 n \n');
+    push('trailer\n<< /Size '+(n+1)+' /Root 1 0 R >>\nstartxref\n'+at+'\n%%EOF\n');
+    return {blob:new Blob(parts,{type:'application/pdf'}),pages:pages.length};
+  }
   // 작성 중인 결의서는 제출 전까지 이 기기(IndexedDB)에 계정별로 보관한다.
   const draftStore={p:null,
     open(){return this.p||(this.p=new Promise((ok,no)=>{const q=indexedDB.open('hesung-mg-drafts',1);q.onupgradeneeded=()=>q.result.createObjectStore('d');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);}).catch(e=>{this.p=null;throw e;}));},
@@ -1696,8 +1749,10 @@ window.HesungLegacyReady=true;
       a.role==='head'?['pending','approved'].includes(c.status):
       a.role==='print'&&c.status==='approved'
     );
-    const writable=(c,a=getActor())=>!workflow||!!a&&a.role==='writer'&&(!c||scoped(c,a)&&!['pending','approved'].includes(c.status));
-    const signable=(c,a=getActor())=>workflow&&!!a&&a.role==='head'&&scoped(c,a)&&c.status==='pending';
+    const canAuthor=a=>!!a&&(a.role==='writer'||!!a.canWrite);
+    const freeClaimant=(a=getActor())=>!workflow||!!a?.canWrite;
+    const writable=(c,a=getActor())=>!workflow||canAuthor(a)&&(!c||scoped(c,a)&&!['pending','approved'].includes(c.status));
+    const signable=(c,a=getActor())=>workflow&&!!a&&a.role==='head'&&scoped(c,a)&&c.status==='pending'&&c.authorId!==a.uid;
     const printable=c=>scoped(c)&&(!workflow||c.status==='approved');
     const png=s=>/^data:image\/png;base64,[A-Za-z0-9+/=]+$/i.test(s||'')?s:'';
     const statusLabel=c=>c.status==='approved'?'결재 완료':c.status==='pending'?'결재 대기':'임시 작성';
@@ -1725,6 +1780,8 @@ window.HesungLegacyReady=true;
       .mv p{margin:.35rem 0}.mv .mv-actionbar{margin-top:12px}.mv .mv-caption{font-size:.9rem}.mv .mv-status{min-height:1.25em}
       @media(max-width:480px){.mv .mv-fields{grid-template-columns:1fr}.mv .row{flex-wrap:wrap}.mv .mv-item{padding:9px}}
     </style>`;
+    const saveLabel=()=>!workflow||getActor()?.canWrite?'결의서 저장':'부서장에게 제출';
+    let pdfBusy=false, pdfOut=null;
     let draft=null, sourceSnapshot='', itemSeq=0, viewSeq=0, processing=0, saving=false, ins=null;
     let keepTimer=0, keepChain=Promise.resolve(), kept=null;
     const draftKey=()=>workflow&&getActor()?.uid||'';
@@ -1736,7 +1793,8 @@ window.HesungLegacyReady=true;
       const snap={...draft,savedAt:Date.now(),items:draft.items.map(({seq,...x})=>({...x,touched:{...(x.touched||{})}}))};
       chain(()=>draftStore.set(key,snap)).then(()=>{kept=snap;},()=>fail('작성 중인 내용을 이 기기에 임시 저장하지 못했습니다. 제출할 때까지 화면을 닫지 마세요.'));
     }
-    const keep=()=>{clearTimeout(keepTimer);keepTimer=setTimeout(keepNow,500);};
+    const dropPdf=()=>{if(pdfOut){URL.revokeObjectURL(pdfOut.url);pdfOut=null;}const b=ins?.querySelector('[data-mv-pdf]');if(b)b.innerHTML='';};
+    const keep=()=>{if(pdfOut)dropPdf();clearTimeout(keepTimer);keepTimer=setTimeout(keepNow,500);};
     function forget() {
       clearTimeout(keepTimer);keepTimer=0;kept=null;
       const key=draftKey();if(key)chain(()=>draftStore.del(key)).catch(()=>{});
@@ -1744,7 +1802,7 @@ window.HesungLegacyReady=true;
     function resume() {
       if(!kept||!writable(null))return;
       draft={...kept,items:kept.items.map(x=>({...x,seq:++itemSeq,status:/읽는 중/.test(x.status||'')?'읽기가 중단됐습니다. ‘사진 다시 읽기’를 누르거나 직접 적어 주세요.':x.status}))};
-      if(workflow)draft.claimant=getActor().name;
+      if(!freeClaimant())draft.claimant=getActor().name;
       sourceSnapshot='';processing=0;editForm();
     }
     const connected=()=>host.isConnected&&host.contains(ins);
@@ -1769,7 +1827,7 @@ window.HesungLegacyReady=true;
     function signatureView(c) {
       if(!workflow||!c.authorId)return '';
       const pair=(label,name,img)=>name?'<div><b>'+label+'</b><p>'+esc(name)+'</p>'+(png(img)?'<img src="'+png(img)+'" alt="'+label+' 서명">':'')+'</div>':'';
-      return '<div class="mv-signatures">'+pair('작성자',c.authorName||c.claimant,c.authorSignature)+pair('부서장',c.approverName,c.approverSignature)+'</div>';
+      return '<div class="mv-signatures">'+pair('작성자',c.claimant||c.authorName,c.claimant&&c.authorName&&c.claimant!==c.authorName?'':c.authorSignature)+pair('부서장',c.approverName,c.approverSignature)+'</div>';
     }
     function showList(msg='') {
       if(saving)return;
@@ -1782,7 +1840,7 @@ window.HesungLegacyReady=true;
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+(list.length?'': '<p class="muted">'+empty+'</p>')+'</div>'+
         (kept&&writable(null,actor)?'<div class="panel"><b>작성 중이던 결의서가 있습니다</b><p class="muted">'+kept.items.length+'건 · '+esc(won(expense(kept)))+' · '+esc(new Date(kept.savedAt).toLocaleString('ko-KR'))+' 저장 (이 기기에만 있음)</p><div class="row">'+btn('resume','이어서 작성','primary')+btn('forget','버리기')+'</div></div>':'')+
         (writable(null,actor)?'<div class="panel"><div class="row mv-bar"><b>영수증 AI 자동 인식</b><span class="muted">'+(global.HesungAI?.key()?'이 기기에 키가 있습니다':'이 기기에 키가 없습니다 (애찬 설정에 넣은 키와 같은 키를 넣으세요)')+'</span></div><div class="row"><input type="password" data-mv-aikey placeholder="Gemini API 키" autocomplete="off" style="flex:1;min-width:0">'+btn('aikey','저장')+(global.HesungAI?.key()?btn('aikey-del','지우기'):'')+'</div></div>':'')+
-        list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+'</article>').join(''));
+        list.map(c=>'<article class="panel"><div class="mv-detail-row"><div><h3>'+esc(formTitle(c))+'</h3><p class="muted">'+esc(c.date)+' · '+esc(c.claimant)+' · '+c.items.length+'건</p>'+badge(c)+'</div><strong>'+esc(won(expense(c)))+'</strong></div>'+'<div class="row">'+btn('view','상세 보기','secondary','data-mv-id="'+esc(c.id)+'"')+btn('pdf-list','PDF 만들기','secondary','data-mv-id="'+esc(c.id)+'"')+'</div></article>').join(''));
     }
     const f=(label,key,val='',opts={})=>'<label class="mv-f '+(opts.wide?'mv-wide':'')+'">'+label+'<input '+(opts.required?'required ':'')+'type="'+(opts.type||'text')+'" '+(opts.extra||'')+' data-mv-f="'+key+'" value="'+esc(val)+'"></label>';
     const ph=x=>x.photoId||x.dataUrl?'<img class="mv-thumb" data-mv-photo="'+esc(x.id)+'" alt="첨부 영수증" hidden><p class="muted mv-caption"></p>':'';
@@ -1795,12 +1853,12 @@ window.HesungLegacyReady=true;
     function editForm() {
       if(!draft)return;
       shell('<form class="panel" data-mv-form><div class="row mv-bar"><h2>'+(sourceSnapshot?'지출결의서 수정':'새 지출결의서')+'</h2>'+btn('cancel','취소')+'</div>'+
-        '<div class="mv-fields mv-actionbar">'+f('청구인','claimant',draft.claimant,{required:true,extra:'maxlength="40" autocomplete="name"'+(workflow?' readonly aria-readonly="true"':'')})+
+        '<div class="mv-fields mv-actionbar">'+f(freeClaimant()&&workflow?'작성자(청구인) — 실제 작성한 분 이름으로 바꿀 수 있어요':'청구인','claimant',draft.claimant,{required:true,extra:'maxlength="40" autocomplete="name"'+(freeClaimant()?'':' readonly aria-readonly="true"')})+
         f('결의서 날짜','date',draft.date,{type:'date',required:true})+f('제목 (선택)','title',draft.title,{wide:true,extra:'maxlength="100" placeholder="예: 12월 관리부 수리비"'})+'</div>'+
         '<div class="row mv-actionbar"><label class="btn primary mv-attach">카메라 촬영<input type="file" accept="image/*" capture="environment" data-mv-picker aria-label="카메라 촬영"></label><label class="btn secondary mv-attach">갤러리에서 선택<input type="file" multiple accept="image/*" data-mv-picker aria-label="갤러리에서 선택"></label>'+btn('manual','사진 없이 추가')+'</div>'+
         '<p class="muted mv-caption">카메라로 찍거나 갤러리에서 여러 장을 고를 수 있습니다. 사진 한 장마다 지출 한 줄을 만들며, 자동 입력 결과는 저장 전에 확인·수정하세요.</p>'+
         feedback('',true)+'<div data-mv-items></div><p class="mv-detail-row mv-actionbar"><b>지출 합계</b><strong data-mv-total></strong></p>'+feedback('')+
-        '<div class="row mv-actionbar"><button type="submit" class="btn primary" data-mv-save>'+(workflow?'부서장에게 제출':'결의서 저장')+'</button></div></form>');
+        '<div class="row mv-actionbar"><button type="submit" class="btn primary" data-mv-save>'+saveLabel()+'</button>'+btn('pdf','PDF 만들기')+'</div>'+pdfArea()+'</form>');
       drawItems();controls();
     }
     function drawItems() {
@@ -1814,7 +1872,8 @@ window.HesungLegacyReady=true;
     }
     function controls() {
       const button=ins?.querySelector('[data-mv-save]');
-      if(button){button.disabled=saving||processing>0;button.textContent=saving?'저장 중…':workflow?'부서장에게 제출':'결의서 저장';}
+      if(button){button.disabled=saving||processing>0;button.textContent=saving?'저장 중…':saveLabel();}
+      const pb=ins?.querySelector('[data-mv-form] [data-mv-a="pdf"]');if(pb)pb.disabled=saving||processing>0||pdfBusy;
       const msg=ins?.querySelector('[data-mv-status]');
       if(msg)msg.textContent=processing?'영수증 사진 준비/인식 중 ('+processing+'장). 모르는 내용은 직접 적을 수 있습니다.':'';
       const fieldsetControls=ins?.querySelectorAll('[data-mv-form] input,[data-mv-form] select,[data-mv-form] [data-mv-a]:not([data-mv-a="cancel"])');
@@ -1825,7 +1884,7 @@ window.HesungLegacyReady=true;
       const actor=getActor();
       if((id&&!old)||!writable(old,actor))return;
       draft=old?copy(old):{id:uid(),date:day(),claimant:'',title:'',items:[]};
-      if(workflow)draft.claimant=actor.name;
+      if(workflow&&!draft.claimant)draft.claimant=actor.name;
       sourceSnapshot=old?JSON.stringify(old):'';processing=0;editForm();
     }
     const blankItem=dataUrl=>({id:uid(),date:draft.date,desc:'',amount:'',category:'',photoId:null,dataUrl:dataUrl||null,seq:++itemSeq,touched:{}});
@@ -1833,7 +1892,7 @@ window.HesungLegacyReady=true;
       if(!draft||saving)return;
       const key=el.dataset.mvF;
       const id=el.closest('[data-mv-item]')?.dataset.mvItem;
-      if(!id){if(key!=='claimant'||!workflow)draft[key]=el.value;keep();return;}
+      if(!id){if(key!=='claimant'||freeClaimant())draft[key]=el.value;keep();return;}
       const item=draft.items.find(i=>i.id===id);
       if(item){item[key]=el.value;(item.touched??={})[key]=true;updateSum();}
     }
@@ -1896,7 +1955,7 @@ window.HesungLegacyReady=true;
       if(!draft.items.length){fail('지출 항목을 한 건 이상 추가해 주세요.');return;}
       const data=draft, actor=getActor();
       if(!writable(lookup(data.id),actor))return;
-      const claimant=String((workflow?actor?.name:data.claimant)??'').trim(), title=data.title.trim(), prepared=[];
+      const claimant=String((freeClaimant(actor)?data.claimant:actor?.name)??'').trim(), title=data.title.trim(), prepared=[];
       if(!claimant||!validDate(data.date)){fail('청구인과 결의서 날짜를 확인해 주세요.');return;}
       if(data.items.some(x=>!x.desc.trim()||!validDate(x.date)||!validAmount(Number(x.amount))||!x.category)){
         fail('각 줄의 날짜·계정 항목·지출 내용·금액을 확인해 주세요.');return;
@@ -1916,7 +1975,7 @@ window.HesungLegacyReady=true;
         }
         if(sourceSnapshot&&JSON.stringify(lookup(data.id))!==sourceSnapshot)throw new Error('다른 화면에서 결의서가 변경됐습니다. 취소한 뒤 다시 열어 주세요.');
         if(workflow){const now=getActor();
-          if(!now||now.uid!==actor.uid||now.department!==actor.department||now.role!=='writer')throw new Error('계정이 바뀌었습니다. 다시 제출해 주세요.');
+          if(!now||now.uid!==actor.uid||now.department!==actor.department||!canAuthor(now))throw new Error('계정이 바뀌었습니다. 다시 제출해 주세요.');
         }
         const saved={id:data.id,date:data.date,title,claimant,items:newItems,...(workflow?{
           authorId:actor.uid,authorName:actor.name,authorSignature,submittedAt:new Date().toISOString(),department:actor.department,status:'pending'
@@ -1925,7 +1984,7 @@ window.HesungLegacyReady=true;
         const keep=new Set(newItems.map(x=>x.photoId));
         (old?.items||[]).filter(x=>x.photoId&&!keep.has(x.photoId)).forEach(x=>Promise.resolve().then(()=>ctx.deletePhoto(x.photoId)).catch(()=>{}));
         if(!sourceSnapshot)forget();
-        saving=false; if(connected())showView(saved,workflow?'결재 대기로 저장했습니다. 등록된 부서장 계정에서 확인할 수 있어요.':'결의서를 저장했습니다.');
+        saving=false; if(connected())showView(saved,workflow&&!actor.canWrite?'결재 대기로 저장했습니다. 등록된 부서장 계정에서 확인할 수 있어요.':'결의서를 저장했습니다.');
       } catch(e) {
         await Promise.allSettled(prepared.map(id=>Promise.resolve().then(()=>ctx.deletePhoto(id))));
         if(connected())fail(errorText(e));
@@ -1938,7 +1997,7 @@ window.HesungLegacyReady=true;
       shell('<article class="panel"><div class="row mv-bar"><h2>'+esc(formTitle(c))+'</h2>'+btn('list','목록')+'</div><p class="muted">청구인 '+esc(c.claimant)+' · 결의일 '+esc(c.date)+'</p>'+badge(c)+signatureView(c)+
         (msg?'<p class="muted" role="status">'+esc(msg)+'</p>':'')+
         c.items.map((x,i)=>'<div class="mv-vline"><div class="mv-detail-row"><b>'+(i+1)+'. '+esc(x.desc)+'</b><strong>'+esc(won(x.amount))+'</strong></div><p class="muted">'+esc(x.date)+' · '+esc(x.category)+'</p>'+ph(x)+'</div>').join('')+
-        '<p class="mv-detail-row mv-actionbar"><b>합계</b><strong>'+esc(won(expense(c)))+'</strong></p><div class="row mv-actionbar">'+(signable(c)?btn('approve','확인','primary',attrs):'')+(printable(c)?btn('print','인쇄 / PDF 저장','primary',attrs):'')+(writable(c)?btn('edit','수정','secondary',attrs)+btn('delete','삭제','secondary',attrs):'')+'</div>'+feedback('')+'</article>');
+        '<p class="mv-detail-row mv-actionbar"><b>합계</b><strong>'+esc(won(expense(c)))+'</strong></p><div class="row mv-actionbar">'+(signable(c)?btn('approve','확인','primary',attrs):'')+btn('pdf','PDF 만들기','primary',attrs)+(printable(c)?btn('print','인쇄','secondary',attrs):'')+(writable(c)?btn('edit','수정','secondary',attrs)+btn('delete','삭제','secondary',attrs):'')+'</div>'+pdfArea()+feedback('')+'</article>');
       loadPhotos(ins,c);
     }
     async function approveClaim(c) {
@@ -1964,6 +2023,47 @@ window.HesungLegacyReady=true;
         showList('결의서를 삭제했습니다.');
         await Promise.allSettled(c.items.filter(x=>x.photoId).map(x=>Promise.resolve().then(()=>ctx.deletePhoto(x.photoId))));
       }catch(e){fail(errorText(e));}
+    }
+    const metaKey=()=>'hesung-mg-form-'+(getActor()?.uid||'local');
+    const metaGet=()=>{let v={};try{v=JSON.parse(localStorage.getItem(metaKey()))||{};}catch(e){}return {kind:'결산',recv:'통장입금',acct:'',b1:'관리부',b2:'',b3:'',...v};};
+    const metaSelect=(k,l,ops,v)=>'<label class="mv-f">'+l+'<select data-mv-meta="'+k+'">'+ops.map(o=>'<option'+(o===v?' selected':'')+'>'+o+'</option>').join('')+'</select></label>';
+    const metaText=(k,l,v,hint='')=>'<label class="mv-f">'+l+'<input type="text" maxlength="60" data-mv-meta="'+k+'" value="'+esc(v)+'" placeholder="'+hint+'"></label>';
+    const pdfArea=()=>{const m=metaGet();return '<div class="mv-item"><b>지출결의서 PDF (영수증 사진 포함)</b><p class="muted">교회 지출결의서 양식에 내용이 채워지고 뒤에 영수증 사진이 붙습니다. 결재 전에도 만들 수 있습니다.</p>'+
+      '<details><summary>양식 기재 사항 (계좌·예산 등, 한 번 적으면 이 기기에 저장)</summary><div class="mv-fields mv-actionbar">'+metaSelect('kind','구분',['결산','가지급','표시 안 함'],m.kind)+metaSelect('recv','수령방법',['통장입금','현금수령','표시 안 함'],m.recv)+metaText('acct','입금계좌',m.acct,'예: 농협 123-4567 홍길동')+metaText('b1','예산 — 관',m.b1)+metaText('b2','예산 — 항',m.b2)+metaText('b3','예산 — 목',m.b3)+'</div></details>'+
+      '<div data-mv-pdf></div></div>';};
+    async function sharePdf() {
+      if(!pdfOut)return;
+      const file=new File([pdfOut.blob],pdfOut.name,{type:'application/pdf'});
+      if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file],title:pdfOut.name});}catch(e){if(e?.name!=='AbortError')fail('보내기 창을 열지 못했습니다. 내려받기를 눌러 주세요.');}}
+      else{const a=document.createElement('a');a.href=pdfOut.url;a.download=pdfOut.name;a.click();}
+    }
+    // 결재 여부와 상관없이 언제든 PDF 파일을 만든다. 결재 전이면 부서장 칸을 비워 둔다.
+    async function pdfClaim(c,isDraft) {
+      if(!c||pdfBusy||saving||processing||!isDraft&&!scoped(c))return;
+      fail('');
+      if(!c.items.length){fail('지출 항목을 한 건 이상 추가해 주세요.');return;}
+      const blank=c.items.findIndex(x=>!String(x.desc||'').trim()||!validAmount(Number(x.amount)));
+      if(blank>=0){fail('지출 '+(blank+1)+'의 내용과 금액을 적은 뒤 PDF를 만들어 주세요.');return;}
+      const actor=getActor(), seq=viewSeq, box=ins.querySelector('[data-mv-pdf]');
+      dropPdf();pdfBusy=true;controls();if(box)box.innerHTML='<p class="muted">PDF를 만드는 중입니다…</p>';
+      try {
+        const mine=workflow?png(await ctx.getSignature?.(actor.uid)):'';
+        const own=isDraft||c.authorId===actor?.uid;
+        const claimant=String(c.claimant||actor?.name||'').trim(), authorName=isDraft?actor?.name:c.authorName;
+        const authorSign=claimant===authorName?(isDraft?mine:png(c.authorSignature)):'';
+        const selfHead=own&&!!actor?.canWrite;
+        const head=c.approverName?{name:c.approverName,sign:png(c.approverSignature)}:selfHead?{name:actor.name,sign:mine}:{name:'',sign:''};
+        const photos=[];
+        for(const x of c.items){let src='';try{src=imageUrl(x.dataUrl||(x.photoId?await ctx.getPhoto(x.photoId,c.id):''));}catch(e){}photos.push(src);}
+        const missing=c.items.filter((x,i)=>(x.dataUrl||x.photoId)&&!photos[i]).length;
+        const out=await makeClaimPdf({meta:metaGet(),dept:String(c.department||actor?.department||'관리부'),title:String(c.title||'').trim(),date:c.date,claimant,authorSign,head,items:c.items,photos,total:expense(c)});
+        if(!connected()||seq!==viewSeq)return;
+        const name=('지출결의서-'+(c.department||actor?.department||'관리부')+'-'+c.date+'.pdf').replace(/[\\/:*?"<>|]/g,'');
+        pdfOut={blob:out.blob,url:URL.createObjectURL(out.blob),name};
+        const here=ins.querySelector('[data-mv-pdf]');
+        if(here)here.innerHTML='<div class="mv-actionbar"><b>PDF가 만들어졌습니다</b><p class="muted">'+out.pages+'쪽 · '+c.items.length+'건 · '+esc(won(expense(c)))+(missing?' · 불러오지 못한 사진 '+missing+'장':'')+'</p><div class="row">'+btn('pdf-share','보내기','primary')+'<a class="btn secondary" download="'+esc(name)+'" href="'+pdfOut.url+'">내려받기</a><a class="btn secondary" target="_blank" rel="noopener" href="'+pdfOut.url+'">미리보기</a></div></div>';
+      } catch(e) {const b=ins?.querySelector('[data-mv-pdf]');if(b)b.innerHTML='';fail('PDF를 만들지 못했습니다. 다시 눌러 주세요.');}
+      finally {pdfBusy=false;if(connected())controls();}
     }
     async function printClaim(c) {
       if(!c||!printable(c))return;
@@ -2001,6 +2101,7 @@ window.HesungLegacyReady=true;
     host.onchange=e=>{
       if(e.target.matches('[data-mv-picker]')){const files=[...e.target.files];e.target.value='';addPhotos(files);}
       else if(e.target.matches('select[data-mv-f]'))editInput(e.target);
+      else if(e.target.matches('[data-mv-meta]')){try{localStorage.setItem(metaKey(),JSON.stringify({...metaGet(),[e.target.dataset.mvMeta]:e.target.value.trim()}));}catch(err){}dropPdf();}
     };
     host.onsubmit=e=>{if(e.target.matches('[data-mv-form]')){e.preventDefault();saveDraft();}};
     host.onclick=e=>{
@@ -2027,6 +2128,9 @@ window.HesungLegacyReady=true;
       else if(action==='delete')removeClaim(lookup(id));
       else if(action==='approve')approveClaim(lookup(id));
       else if(action==='print')printClaim(lookup(id));
+      else if(action==='pdf')pdfClaim(id?lookup(id):draft,!id);
+      else if(action==='pdf-list'){const c=lookup(id);showView(c);pdfClaim(c,false);}
+      else if(action==='pdf-share')sharePdf();
     };
     const onHide=()=>{if(document.visibilityState==='hidden'&&keepTimer)keepNow();};
     document.addEventListener('visibilitychange',onHide);
@@ -2341,7 +2445,8 @@ function makeAccessPanel({service,user,showHome,logout,recheck}){
 }
 
 function createManagement({service, actor, goHome, logOut}) {
-  const categories=['시설·수리','전기·수도','청소·위생','소모품','안전·보안','장비·비품','기타'];
+  const categories=['시설·수리','수도·전기·가스','차량유지비','청소·위생','소모품','안전·보안','장비·비품','기타'];
+  const renamed={'전기·수도':'수도·전기·가스'};
   const pane=document.getElementById('church-management');
   const host=document.getElementById('mg-live-view');
   const notice=document.getElementById('mg-live-status');
@@ -2353,6 +2458,7 @@ function createManagement({service, actor, goHome, logOut}) {
   const jpeg=/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
   const png=/^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
   const object=x=>x&&typeof x==='object'?x:{};
+  const roleName=a=>a.owner?'부서장':displayRole[a.role];
   const displayRole={writer:'작성 담당자',head:'부서장',print:'출력 담당자'};
   const canReport=actor.owner||actor.role==='head';
   let current='voucher', state={claims:[],opening:0,monthlyIncome:{}};
@@ -2364,7 +2470,7 @@ function createManagement({service, actor, goHome, logOut}) {
   function filtered(st) {return {...st,claims:st.claims.filter(c=>c.status==='approved')};}
   function asClaim(raw, approval) {
     if(!raw||!validId(raw.id)||!['관리부'].includes(raw.department))return null;
-    const items=Object.values(object(raw.items)).filter(x=>x&&validId(x.id));
+    const items=Object.values(object(raw.items)).filter(x=>x&&validId(x.id)).map(x=>renamed[x.category]?{...x,category:renamed[x.category]}:x);
     const base={id:raw.id,date:raw.date,title:raw.title,claimant:raw.claimant,items,
       authorId:raw.authorId,authorName:raw.authorName,authorSignature:raw.authorSignature,
       submittedAt:raw.submittedAt,department:'관리부',status:'pending'};
@@ -2396,7 +2502,7 @@ function createManagement({service, actor, goHome, logOut}) {
       return typeof data==='string'&&jpeg.test(data)?data:null;
     },
     async persistClaim(claim,photos){
-      if(actor.role!=='writer'||!validId(claim.id)||claim.authorId!==actor.uid)throw Error('작성 권한이 없어요.');
+      if(!(actor.role==='writer'||actor.canWrite)||!validId(claim.id)||claim.authorId!==actor.uid)throw Error('작성 권한이 없어요.');
       if(claim.items.length>40)throw Error('지출 항목은 결의서 한 장에 40건까지 등록할 수 있어요. 입력한 내용은 이 기기에 저장돼 있어요.');
       if(claim.items.some(x=>x.desc.length>500))throw Error('지출 내용은 한 줄에 500자까지 입력할 수 있어요.');
       const rows=Object.fromEntries(claim.items.map(x=>[x.id,x]));
@@ -2430,7 +2536,7 @@ function createManagement({service, actor, goHome, logOut}) {
     const sign=document.getElementById('mg-sign-open');
     sign.hidden=current!=='voucher'||actor.role==='print';
     sign.textContent=ownSignature?'내 서명 다시 등록':'내 서명 등록';
-    document.getElementById('mg-live-actor').textContent=actor.name+' · '+displayRole[actor.role];
+    document.getElementById('mg-live-actor').textContent=actor.name+' · '+roleName(actor);
     if(current==='voucher')mounted=window.ManagementVoucher.mount(host,ctx);
     else window.ManagementReports.mount(host,reportCtx,current);
   }
@@ -2565,7 +2671,7 @@ async function configureUser(user){
     const isOwner=owner.status==='fulfilled';
     const team=socialProfile.status==='fulfilled'?socialProfile.value.val():null;
     const socialLead=!isOwner&&team?.role==='lead'&&typeof team.name==='string'&&team.name.trim();
-    const actor=isOwner?{uid:user.uid,name:'김은평',role:'writer',department:'관리부',owner:true}:
+    const actor=isOwner?{uid:user.uid,name:'김은평',role:'head',canWrite:true,department:'관리부',owner:true}:
       found&&['writer','head','print'].includes(found.role)&&typeof found.name==='string'&&found.name.trim()?
       {uid:user.uid,name:found.name,role:found.role,department:'관리부',owner:false}:null;
     socialReady=!!((isOwner||socialLead)&&value&&typeof value==='object'&&value.settings);
